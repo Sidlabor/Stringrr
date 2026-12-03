@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17110f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Struna">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="css/app.css">
+<title>Struna – kytarová škola</title>
+</head>
+<body>
+<div id="app">
+  <nav id="nav" aria-label="Hlavní menu">
+    <a class="brand" href="#home" aria-label="Struna – domů">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3c7 0 12 3 12 9 0 8-7 16-12 17C11 28 4 20 4 12c0-6 5-9 12-9z" fill="var(--acc)"/><path d="M9 11h14M8.5 15h15M9.5 19h13" stroke="#17110f" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>Struna</span>
+    </a>
+    <div class="tabs" role="tablist"></div>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+
+<section id="player" class="player" hidden aria-label="Lekce">
+  <header class="p-top">
+    <button id="pBack" class="ibtn" aria-label="Zpět">
+      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <div class="p-title"><b id="pTitle"></b><span id="pSub"></span></div>
+    <div class="p-score"><span id="pCombo"></span><b id="pScore">0</b></div>
+  </header>
+  <div class="p-progress"><i id="pProg"></i></div>
+  <div class="p-body">
+  <div class="p-stage">
+    <canvas id="hw"></canvas>
+    <div class="p-hud">
+      <span id="pHeard" class="heard">—</span>
+      <span class="meter" aria-hidden="true"><i id="pLevel"></i></span>
+    </div>
+    <div id="pCenter" class="p-center"></div>
+  </div>
+  <aside id="pAside" class="p-aside"></aside>
+  </div>
+  <footer class="p-ctrl">
+    <button id="pPlay" class="btn primary play" aria-label="Spustit / pauza"></button>
+    <button id="pRestart" class="ibtn" aria-label="Od začátku">
+      <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <label class="sel"><span>Tempo</span>
+      <select id="pSpeed">
+        <option value="0.25">25 %</option><option value="0.35">35 %</option><option value="0.5">50 %</option><option value="0.6">60 %</option><option value="0.75">75 %</option>
+        <option value="0.9">90 %</option><option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option>
+      </select>
+    </label>
+    <button id="pWait" class="chip" aria-pressed="false" title="Hra se zastaví a počká, až zahraješ správně">Čekat na mě</button>
+    <button id="pMetro" class="chip" aria-pressed="false">Metronom</button>
+    <button id="pDemo" class="chip" aria-pressed="false" title="Aplikace zahraje ukázku, nic se nehodnotí">Poslech</button>
+  </footer>
+</section>
+
+<div id="modal" class="modal" hidden><div class="sheet" role="dialog" aria-modal="true"></div></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="js/data.js"></script>
+<script src="js/library.js"></script>
+<script src="db/index.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
