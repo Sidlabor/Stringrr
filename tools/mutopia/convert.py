@@ -197,7 +197,10 @@ def chord_pass(groups, fing, bar, sig_units, off):
 
 
 def convert(path, partial):
-    m = parse(path)
+    return convert_m(parse(path), partial)
+
+
+def convert_m(m, partial):
     div = m['div']
     raw = []
     trs = [tr for tr in m['tracks'] if tr['notes']]
@@ -230,7 +233,7 @@ def convert(path, partial):
     bar_q = sig * unit
     lo = min(p for s, d, p in raw)
     shift = 0
-    if lo >= 50:   # kytara se píše o oktávu výš, než zní
+    if lo >= 50 and not m.get('arranged'):   # kytara se píše o oktávu výš, než zní
         shift = -12; raw = [(s, d, p - 12) for s, d, p in raw]; lo -= 12
     global OPEN
     OPEN = list(STD)

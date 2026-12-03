@@ -1,4 +1,4 @@
-/* Struna – audio: mikrofon, detekce výšky tónu, chroma pro akordy, syntéza kytary, metronom */
+/* STRINGRR – audio: mikrofon, detekce výšky tónu, chroma pro akordy, syntéza kytary, metronom */
 (() => {
   'use strict';
   const A = {

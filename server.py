@@ -1,4 +1,4 @@
-"""Struna – lokální server. Spusť dvojklikem na spustit-na-PC.bat (nebo: python server.py)."""
+"""STRINGRR – lokální server. Spusť dvojklikem na spustit-na-PC.bat (nebo: python server.py)."""
 import http.server, socketserver, threading, webbrowser, os, sys, socket
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -23,7 +23,7 @@ socketserver.TCPServer.allow_reuse_address = True
 srv = socketserver.ThreadingTCPServer(('127.0.0.1', port), H)
 url = f'http://localhost:{port}/index.html'
 threading.Thread(target=srv.serve_forever, daemon=True).start()
-print(f'Struna běží na {url}')
+print(f'STRINGRR běží na {url}')
 print('Nech toto okno otevřené. Ukončíš ho zavřením okna nebo Ctrl+C.')
 webbrowser.open(url)
 try:

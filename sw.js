@@ -1,6 +1,6 @@
-/* Struna – offline cache. Při změně souborů zvyš verzi. */
-const V = 'struna-v6';
-const FILES = ['./', 'index.html', 'css/app.css', 'js/data.js', 'js/library.js', 'db/index.js', 'js/audio.js', 'js/app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+/* STRINGRR – offline cache. Při změně souborů zvyš verzi. */
+const V = 'stringrr-v1';
+const FILES = ['./', 'index.html', 'css/app.css', 'js/data.js', 'db/index.js', 'js/audio.js', 'js/app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {

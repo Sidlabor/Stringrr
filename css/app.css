@@ -279,3 +279,20 @@ label.field { display: grid; gap: 6px; font-weight: 500; }
 .acc { color: var(--acc); font-weight: 700; }
 .src a { color: var(--ink); }
 @media (max-width: 520px) { .urow { grid-template-columns: auto minmax(0, 1fr) auto; } .urow .stars { display: none; } }
+/* kategorie, oblíbené, akordy v písni */
+.cats { margin-bottom: 10px; }
+.cats button { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.cats button svg { width: 16px; height: 16px; }
+.cats .n { font-weight: 500; font-size: 12px; opacity: .7; }
+#dbHint { margin-bottom: 14px; }
+.ibtn.fav { width: 40px; height: 40px; background: transparent; color: var(--mute); }
+.ibtn.fav svg { width: 20px; height: 20px; }
+.ibtn.fav:hover, .ibtn.fav.on { color: var(--s0); border-color: color-mix(in srgb, var(--s0) 50%, var(--line)); }
+.chlist { display: flex; flex-wrap: wrap; gap: 8px; }
+.ccard.mini { padding: 6px 4px 8px; border-radius: 14px; background: var(--panel2); }
+.ccard.mini b { font-size: 16px; }
+.ccard.mini > svg { width: 64px; }
+.cgrp { margin: 28px 0 12px; font-size: 20px; }
+.cgrp:first-of-type { margin-top: 8px; }
+.chat { margin-top: 32px; }
+.dbsec { margin-top: 8px; }

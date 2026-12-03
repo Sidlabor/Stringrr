@@ -1,18 +1,19 @@
-/* Struna – aplikace */
+/* STRINGRR – aplikace */
 (() => {
   'use strict';
-  const D = window.STRUNA, AU = window.SAudio;
+  const D = window.STRINGRR, AU = window.SAudio;
   const $ = (s, r = document) => r.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const SC = ['#ff5a5f', '#ff9f1c', '#ffd23f', '#3ddc97', '#3fa7ff', '#c27bff'];
 
   /* ================= stav ================= */
-  const KEY = 'struna.v1';
+  const KEY = 'stringrr.v1', OLD_KEY = 'struna.v1'; // postup ze staré verze (Struna) se načte
   const DEF_SET = { latency: 80, gate: 0.005, boost: 3, micId: '', apiKey: '', strict: false, czech: true, goal: 15, metro: true, wait: false, speed: 1, clickVol: 0.6 };
   let S;
-  try { S = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { S = {}; }
-  S = Object.assign({ stars: {}, best: {}, xp: 0, days: {}, custom: [] }, S);
+  try { S = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY) || '{}'); } catch (e) { S = {}; }
+  const EMPTY = () => ({ stars: {}, best: {}, xp: 0, days: {}, custom: [], fav: {}, hist: [] });
+  S = Object.assign(EMPTY(), S);
   S.set = Object.assign({}, DEF_SET, S.set || {});
   if (!S.set.v2) { S.set.gate = Math.min(S.set.gate, 0.005); S.set.v2 = true; } // starý práh byl na tiché mikrofony moc vysoký
   AU.opts.deviceId = S.set.micId; AU.opts.boost = S.set.boost;
@@ -31,7 +32,8 @@
   const PC_EN = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const pcName = m => (S.set.czech ? PC_CZ : PC_EN)[((m % 12) + 12) % 12];
   const noteName = m => pcName(m) + (Math.floor(m / 12) - 1);
-  const chordName = n => (S.set.czech ? n.replace(/^B/, 'H') : n);
+  // česky: B → H, Bb → B, Ab → As, Db → Des
+  const chordName = n => (!S.set.czech ? n : n.startsWith('Bb') ? 'B' + n.slice(2) : n.startsWith('Ab') ? 'As' + n.slice(2) : n.startsWith('Db') ? 'Des' + n.slice(2) : n.replace(/^B/, 'H'));
   const strNames = () => (S.set.czech ? ['E', 'A', 'D', 'G', 'H', 'e'] : ['E', 'A', 'D', 'G', 'B', 'e']);
 
   /* ================= lekce ================= */
@@ -41,7 +43,7 @@
   const findLesson = id => ALL.find(l => l.id === id) || S.custom.find(l => l.id === id) || TEMP[id] || dbLesson(id);
 
   /* ================= databáze skladeb (db/index.js + db/p/<id>.txt) ================= */
-  const DB = window.STRUNA_DB || [];
+  const DB = window.STRINGRR_DB || [];
   const DBI = new Map(DB.map(p => [p.id, p]));
   const LVL = ['', 'Začátečník', 'Mírně pokročilý', 'Středně pokročilý', 'Pokročilý', 'Mistrovský'];
   const seqCache = new Map();
@@ -57,6 +59,13 @@
   const fmtTime = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
   // učební celky skladby: jednotlivé části → dvojice → poloviny → celá skladba
   function unitsOf(p) {
+    if (p._u) return p._u;
+    // písně: každá odlišná sekce (sloka, refrén…) zvlášť a pak celá píseň
+    if (p.su) {
+      const u = p.su.filter(x => !(x[0] === 1 && x[1] === p.bars)).map(([a, b, name]) => ({ id: `${p.id}@${a}-${b}`, a, b, name, kind: 'part' }));
+      u.push({ id: `${p.id}@1-${p.bars}`, a: 1, b: p.bars, name: 'Celá píseň', kind: 'whole' });
+      return (p._u = u);
+    }
     const sg = p.segs, n = sg.length, u = [];
     const add = (i, j, name, kind) => u.push({ id: `${p.id}@${sg[i][0]}-${sg[j][1]}`, a: sg[i][0], b: sg[j][1], name, kind });
     if (n > 1) {
@@ -65,10 +74,12 @@
       if (n >= 6) { const h = Math.ceil(n / 2); add(0, h - 1, `1. polovina (části 1–${h})`, 'half'); add(h, n - 1, `2. polovina (části ${h + 1}–${n})`, 'half'); }
     }
     add(0, n - 1, 'Celá skladba', 'whole');
-    return u;
+    return (p._u = u);
   }
+  const isSong = p => p.cat === 'rock' || p.cat === 'blues';
+  const tempoTxt = p => (p.ta ? `≈ ${p.bpm} BPM (podle nahrávky)` : `${p.bpm} BPM ${p.nt ? '(zdroj tempo neuvádí)' : '(originál)'}`);
   function dbLesson(id) {
-    if (typeof id !== 'string' || !id.startsWith('mu')) return null;
+    if (typeof id !== 'string') return null;
     const [pid, rng] = id.split('@'), p = DBI.get(pid);
     if (!p) return null;
     let [a, b] = rng ? rng.split('-').map(Number) : [1, p.bars];
@@ -76,9 +87,11 @@
     const un = unitsOf(p).find(x => x.a === a && x.b === b);
     const whole = a === 1 && b === p.bars;
     return {
-      id: `${pid}@${a}-${b}`, pid, db: p, a, b, kind: 'notes', bpm: p.bpm, sig: p.sig, tune: p.tune, song: true, composer: p.c,
+      id: `${pid}@${a}-${b}`, pid, db: p, a, b, kind: p.kind || 'notes', bpm: p.bpm, sig: p.sig, tune: p.tune, song: true, composer: p.c,
       title: p.t + (whole ? '' : ' · ' + (un ? un.name : `takty ${a}–${b}`)),
-      tip: `${p.c}${p.y ? ' (' + p.y + ')' : ''} · takty ${a}–${b} z ${p.bars} · originální tempo ${p.bpm} BPM.${p.tune === 'D' ? ' Pozor: 6. struna se ladí dolů na D (drop D).' : ''} Tóny spojené svislou čarou hraj najednou – palec bas, prsty melodii. Když je nad strunami název akordu, chyť jeho tvar a hraj z něj.`,
+      tip: isSong(p) && p.kind === 'chords'
+        ? `${p.c}${p.y ? ' (' + p.y + ')' : ''} · takty ${a}–${b} z ${p.bars} · tempo přibližně ${p.bpm} BPM jako na nahrávce. Akordy a stavba písně (bez melodie a textu) – brnkni akord, když blok dojede k čáře.${p.tip ? ' ' + p.tip : ''}`
+        : `${p.c}${p.y ? ' (' + p.y + ')' : ''} · takty ${a}–${b} z ${p.bars} · ${p.ta ? 'tempo přibližně' : 'originální tempo'} ${p.bpm} BPM.${p.tune === 'D' ? ' Pozor: 6. struna se ladí dolů na D (drop D).' : ''}${p.tip ? ' ' + p.tip : ''} Tóny spojené svislou čarou hraj najednou – palec bas, prsty melodii. Když je nad strunami název akordu, chyť jeho tvar a hraj z něj.`,
     };
   }
   // vyřízne takty a..b a posune čas na začátek výřezu
@@ -96,7 +109,7 @@
   async function lessonEvents(L) {
     if (!L.db) return D.build(L);
     const seq = await loadSeq(L.pid);
-    if (!L.db.full) L.db.full = D.build({ seq, kind: 'notes', tune: L.tune });
+    if (!L.db.full) L.db.full = D.build({ seq, kind: L.db.kind || 'notes', tune: L.tune });
     return sliceEv(L.db.full, barStart(L.db, L.a), barStart(L.db, L.b + 1));
   }
   // čáry taktů pro přehrávač: [{t, n}]
@@ -331,58 +344,95 @@
         <h3>${esc(l.title)}</h3>
         <span class="meta">${l.composer ? esc(l.composer) + ' · ' : ''}${kindLabel(l)} · ${esc(l.bpm)} BPM · ${'●'.repeat(lv)}${'○'.repeat(3 - lv)}</span>
       </button>
-      <span class="acts">${stars(S.stars[l.id] || 0)}${custom ? `<button class="ibtn" data-edit="${esc(l.id)}" aria-label="Upravit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>` : ''}</span>
+      <span class="acts">${stars(S.stars[l.id] || 0)}${favBtn(l.id, l.title)}${custom ? `<button class="ibtn" data-edit="${esc(l.id)}" aria-label="Upravit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>` : ''}</span>
       <i class="pvbar" data-pvbar="${esc(l.id)}"></i>
     </div>`;
   };
+  const HEART = on => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.9 3.6 4.5 7 4.5c2 0 3.4 1.1 5 3 1.6-1.9 3-3 5-3 3.4 0 5.6 3.4 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z" fill="${on ? 'var(--s0)' : 'none'}" stroke="${on ? 'var(--s0)' : 'currentColor'}" stroke-width="2" stroke-linejoin="round"/></svg>`;
+  const favBtn = (id, name) => { const on = !!S.fav[id]; return `<button class="ibtn fav${on ? ' on' : ''}" data-fav="${esc(id)}" aria-pressed="${on}" aria-label="${on ? 'Odebrat z oblíbených' : 'Přidat do oblíbených'}: ${esc(name)}">${HEART(on)}</button>`; };
+  function toggleFav(id) {
+    if (S.fav[id]) delete S.fav[id]; else S.fav[id] = Date.now();
+    save();
+    document.querySelectorAll(`[data-fav="${CSS.escape(id)}"]`).forEach(b => { const on = !!S.fav[id]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.innerHTML = HEART(on); });
+    const t = document.querySelector('#dbCat [data-cat="fav"] .n'); if (t) t.textContent = favList().length;
+    if (view === 'songs' && DBF.cat === 'fav') updList();
+  }
+  // historie: posledních 10 hraných skladeb (u skladeb z databáze se pamatuje celá skladba, ne část)
+  function pushHist(L) {
+    const id = L.db ? L.pid : L.id;
+    if (!id || id.startsWith('ch-')) return;
+    S.hist = [{ id, at: Date.now() }].concat((S.hist || []).filter(h => h.id !== id)).slice(0, 10);
+    save();
+  }
+  const favList = () => Object.keys(S.fav).filter(id => DBI.has(id) || findLesson(id)).sort((a, b) => S.fav[b] - S.fav[a]);
+  const lessonOf = id => (DBI.has(id) ? null : findLesson(id));
   const pieceRow = p => {
     const pr = pieceProgress(p), wid = unitsOf(p).slice(-1)[0].id;
+    const extra = p.kind === 'chords' ? ` · ${(p.chs || []).map(chordName).join(' ')}` : `${p.ch ? ' · akordy' : ''}${p.tune ? ' · drop D' : ''}`;
     return `<div class="row">
       ${pvBtn(wid, p.t)}
       <button class="rmain" data-piece="${esc(p.id)}">
         <h3>${esc(p.t)}</h3>
-        <span class="meta">${esc(p.c)} · ${lvDots(p.lv)} · ${p.bpm} BPM · ${fmtTime(p.sec)} · ${parts(p.segs.length)}${p.ch ? ' · akordy' : ''}${p.tune ? ' · drop D' : ''}</span>
+        <span class="meta">${esc(p.c)} · ${lvDots(p.lv)} · ${p.ta ? '≈ ' : ''}${p.bpm} BPM · ${fmtTime(p.sec)}${extra}</span>
       </button>
-      <span class="acts">${pr.done ? `<span class="prog" title="Naučené celky">${pr.done}/${pr.all}</span>` : ''}${stars(pr.whole)}</span>
+      <span class="acts">${pr.done ? `<span class="prog" title="Naučené celky">${pr.done}/${pr.all}</span>` : ''}${stars(pr.whole)}${favBtn(p.id, p.t)}</span>
       <i class="pvbar" data-pvbar="${esc(wid)}"></i>
     </div>`;
   };
-  const parts = n => n + (n === 1 ? ' část' : n < 5 ? ' části' : ' částí');
-  const DBF = { q: '', lv: 0, comp: '', n: 40 };
-  const COMPOSERS = [...new Set(DB.map(p => p.c))].sort((a, b) => DB.filter(p => p.c === b).length - DB.filter(p => p.c === a).length);
+  const anyRow = id => { const p = DBI.get(id); if (p) return pieceRow(p); const l = lessonOf(id); return l ? lessonRow(l, !!l.custom) : ''; };
+  const CATS = [
+    ['klasika', 'Klasika', 'Bach, Mozart, Beethoven, Chopin, Händel, Vivaldi a další. Celé skladby upravené pro kytaru (melodie + basy), tempo originální.'],
+    ['rock', 'Rock', 'Klasiky rocku: akordy a stavba písně (sloka, refrén…). Melodie a text kvůli autorským právům nejsou.'],
+    ['blues', 'Blues', 'Bluesové standardy (12 a 8 taktů) a shuffle doprovod.'],
+    ['fav', 'Oblíbené', 'Skladby označené srdíčkem.'],
+    ['hist', 'Historie', 'Posledních 10 hraných skladeb.'],
+  ];
+  const DBF = { cat: 'klasika', q: '', lv: 0, comp: '', n: 40 };
+  const inCat = c => DB.filter(p => (p.cat || 'klasika') === c);
+  const catCount = c => (c === 'fav' ? favList().length : c === 'hist' ? (S.hist || []).length : inCat(c).length);
+  const composersOf = c => { const l = inCat(c), n = {}; l.forEach(p => { n[p.c] = (n[p.c] || 0) + 1; }); return Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b)); };
   function dbFiltered() {
     const toks = norm(DBF.q).split(/[^a-z0-9]+/).filter(Boolean);
-    return DB.filter(p => (!DBF.lv || p.lv === DBF.lv) && (!DBF.comp || p.c === DBF.comp) && toks.every(t => p.k.includes(t.length > 5 ? t.slice(0, -2) : t)));
+    return inCat(DBF.cat).filter(p => (!DBF.lv || p.lv === DBF.lv) && (!DBF.comp || p.c === DBF.comp) && toks.every(t => p.k.includes(t.length > 5 ? t.slice(0, -2) : t)));
   }
   function dbListHTML() {
+    if (DBF.cat === 'fav') {
+      const l = favList();
+      return l.length ? `<div class="list">${l.map(anyRow).join('')}</div>` : '<p class="empty">Zatím nic. Klikni na srdíčko u skladby a objeví se tady.</p>';
+    }
+    if (DBF.cat === 'hist') {
+      const l = (S.hist || []).filter(h => DBI.has(h.id) || lessonOf(h.id));
+      return l.length ? `<div class="list">${l.map(h => anyRow(h.id)).join('')}</div>` : '<p class="empty">Zatím jsi nic nehrál. Tady uvidíš posledních 10 skladeb.</p>';
+    }
     const list = dbFiltered();
     if (!list.length) return '<p class="empty">Nic takového tu není. Zkus jiné slovo nebo jinou obtížnost.</p>';
     return `<div class="list">${list.slice(0, DBF.n).map(pieceRow).join('')}</div>
       ${list.length > DBF.n ? `<button class="btn ghost more" id="dbMore">Zobrazit další (${list.length - DBF.n})</button>` : ''}`;
   }
+  function filtersHTML() {
+    if (DBF.cat === 'fav' || DBF.cat === 'hist') return '';
+    const comps = composersOf(DBF.cat), who = DBF.cat === 'klasika' ? 'skladatelé' : 'interpreti';
+    return `<input type="search" id="dbQ" value="${esc(DBF.q)}" placeholder="${DBF.cat === 'klasika' ? 'Hledat skladbu nebo skladatele…' : 'Hledat píseň nebo interpreta…'}" aria-label="Hledat">
+      <select id="dbComp" aria-label="${who}"><option value="">Všichni ${who}</option>${comps.map(c => `<option value="${esc(c)}"${c === DBF.comp ? ' selected' : ''}>${esc(c)} (${inCat(DBF.cat).filter(p => p.c === c).length})</option>`).join('')}</select>
+      <div class="seg" id="dbLv" role="group" aria-label="Obtížnost">${[0, 1, 2, 3, 4, 5].map(v => `<button data-lv="${v}" aria-pressed="${DBF.lv === v}">${v ? v + ' · ' + LVL[v] : 'Vše'}</button>`).join('')}</div>`;
+  }
+  function updList() { const el = $('#dbList'); if (el) el.innerHTML = dbListHTML(); }
   R.songs = () => {
-    const songs = ALL.filter(l => l.song && !l.classical), classic = ALL.filter(l => l.classical);
+    const cat = CATS.find(c => c[0] === DBF.cat);
     return `
-      <div class="section-head"><div><h1>Písně a skladby</h1><p>${DB.length} celých skladeb pro kytaru, rozdělených na části. Šipka pustí ukázku, název otevře skladbu.</p></div>
+      <div class="section-head"><div><h1>Písně a skladby</h1><p>Šipka pustí ukázku, název otevře skladbu, srdíčko ji přidá do oblíbených.</p></div>
       <button class="btn primary" id="newSong">+ Vlastní píseň</button></div>
+      <section class="dbsec">
+        <div class="seg cats" id="dbCat" role="tablist" aria-label="Kategorie">${CATS.map(([k, t]) => `<button role="tab" data-cat="${k}" aria-selected="${DBF.cat === k}" aria-pressed="${DBF.cat === k}">${k === 'fav' ? HEART(DBF.cat === k) : ''}${t} <span class="n">${catCount(k)}</span></button>`).join('')}</div>
+        <p class="hint" id="dbHint">${esc(cat[2])}</p>
+        <div class="filters" id="dbFilters">${filtersHTML()}</div>
+        <div id="dbList">${dbListHTML()}</div>
+      </section>
       <section class="card chat">
         <div class="head"><h2>Najdi skladbu</h2><span class="hint">${S.set.apiKey ? 'Claude AI zapnuto' : 'hledá v knihovně · AI se zapíná v Nastavení'}</span></div>
         <div id="chatLog" class="chat-log" aria-live="polite">${chatHTML()}</div>
-        <form id="chatForm" class="chat-form"><input type="text" id="chatIn" autocomplete="off" placeholder="Např. Sor, Carcassi, lehká etuda, Romance…" aria-label="Zpráva"><button class="btn primary">Poslat</button></form>
+        <form id="chatForm" class="chat-form"><input type="text" id="chatIn" autocomplete="off" placeholder="Např. Bach, Pro Elišku, Pink Floyd, lehké blues…" aria-label="Zpráva"><button class="btn primary">Poslat</button></form>
       </section>
-      <section class="dbsec">
-        <div class="section-head"><div><h2>Skladby pro kytaru</h2><p>Klasická kytara: Sor, Giuliani, Carcassi, Bach, Tárrega, Aguado a další. Tempo je originální, zpomalíš si ho v přehrávači.</p></div></div>
-        <div class="filters">
-          <input type="search" id="dbQ" value="${esc(DBF.q)}" placeholder="Hledat skladbu nebo skladatele…" aria-label="Hledat skladbu">
-          <select id="dbComp" aria-label="Skladatel"><option value="">Všichni skladatelé</option>${COMPOSERS.map(c => `<option value="${esc(c)}"${c === DBF.comp ? ' selected' : ''}>${esc(c)} (${DB.filter(p => p.c === c).length})</option>`).join('')}</select>
-          <div class="seg" id="dbLv" role="group" aria-label="Obtížnost">${[0, 1, 2, 3, 4, 5].map(v => `<button data-lv="${v}" aria-pressed="${DBF.lv === v}">${v ? v + ' · ' + LVL[v] : 'Vše'}</button>`).join('')}</div>
-        </div>
-        <div id="dbList">${dbListHTML()}</div>
-      </section>
-      <h2 style="margin:32px 0 14px">Krátká témata</h2>
-      <div class="list">${classic.map(l => lessonRow(l, false)).join('')}</div>
-      <h2 style="margin:32px 0 14px">Písně</h2>
-      <div class="list">${songs.map(l => lessonRow(l, false)).join('')}</div>
       <h2 style="margin:32px 0 14px">Moje písně</h2>
       ${S.custom.length ? `<div class="list">${S.custom.map(l => lessonRow(l, true)).join('')}</div>` : '<p class="empty">Zatím žádné. Klikni na „Vlastní píseň“ a zapiš tóny nebo akordy.</p>'}`;
   };
@@ -390,12 +440,23 @@
     $('#newSong').onclick = () => editor(null);
     const log = $('#chatLog'); log.scrollTop = log.scrollHeight;
     $('#chatForm').onsubmit = e => { e.preventDefault(); const i = $('#chatIn'); chatSend(i.value); i.value = ''; };
-    const upd = () => { $('#dbList').innerHTML = dbListHTML(); };
-    let qt = 0;
-    $('#dbQ').oninput = e => { clearTimeout(qt); qt = setTimeout(() => { DBF.q = e.target.value; DBF.n = 40; upd(); }, 150); };
-    $('#dbComp').onchange = e => { DBF.comp = e.target.value; DBF.n = 40; upd(); };
-    $('#dbLv').onclick = e => { const b = e.target.closest('[data-lv]'); if (!b) return; DBF.lv = +b.dataset.lv; DBF.n = 40; $('#dbLv').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); upd(); };
-    $('#dbList').addEventListener('click', e => { if (e.target.closest('#dbMore')) { DBF.n += 60; upd(); } });
+    const bindFilters = () => {
+      if (!$('#dbQ')) return;
+      let qt = 0;
+      $('#dbQ').oninput = e => { clearTimeout(qt); qt = setTimeout(() => { DBF.q = e.target.value; DBF.n = 40; updList(); }, 150); };
+      $('#dbComp').onchange = e => { DBF.comp = e.target.value; DBF.n = 40; updList(); };
+      $('#dbLv').onclick = e => { const b = e.target.closest('[data-lv]'); if (!b) return; DBF.lv = +b.dataset.lv; DBF.n = 40; $('#dbLv').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); updList(); };
+    };
+    bindFilters();
+    $('#dbCat').onclick = e => {
+      const b = e.target.closest('[data-cat]'); if (!b || b.dataset.cat === DBF.cat) return;
+      stopPreview();
+      Object.assign(DBF, { cat: b.dataset.cat, q: '', comp: '', lv: 0, n: 40 });
+      $('#dbCat').querySelectorAll('button').forEach(x => { const on = x === b; x.setAttribute('aria-selected', on); x.setAttribute('aria-pressed', on); });
+      $('#dbHint').textContent = CATS.find(c => c[0] === DBF.cat)[2];
+      $('#dbFilters').innerHTML = filtersHTML(); bindFilters(); updList();
+    };
+    $('#dbList').addEventListener('click', e => { if (e.target.closest('#dbMore')) { DBF.n += 60; updList(); } });
   };
 
   /* ---------- detail skladby: části a spojené celky ---------- */
@@ -414,13 +475,23 @@
       </div>`;
     };
     const grp = (kinds, title, hint) => { const l = u.filter(x => kinds.includes(x.kind)); return l.length ? `<h3 class="ugrp">${title}</h3>${hint ? `<p class="hint">${hint}</p>` : ''}<div class="ulist">${l.map(urow).join('')}</div>` : ''; };
-    openModal(`<div class="head"><div><h2>${esc(p.t)}</h2><p class="mute">${esc(p.c)}${p.y ? ' (' + esc(p.y) + ')' : ''}${p.op ? ' · ' + esc(p.op) : ''}</p></div><button class="ibtn" data-close aria-label="Zavřít">✕</button></div>
-      <div class="pmeta">${lvDots(p.lv)}<span>${p.bpm} BPM ${p.nt ? '(zdroj tempo neuvádí)' : '(originál)'}</span><span>${p.bars} taktů</span><span>${fmtTime(p.sec)}</span>${p.ch ? '<span>s akordovými tvary</span>' : ''}${p.tune ? '<span class="warn">ladění drop D</span>' : ''}</div>
-      <p class="hint">Nejdřív se nauč každou část zvlášť (klidně na 50 % a se zapnutým „Čekat na mě“), pak je spojuj do delších celků a nakonec zahraj celou skladbu.${p.tune === 'D' ? ' 6. strunu přelaď z E dolů na D.' : ''}</p>
-      ${grp(['part'], 'Části', '')}
+    const song = isSong(p), chordSong = p.kind === 'chords';
+    const intro = chordSong
+      ? 'Nejdřív si v diagramech níže nacvič akordy, pak hraj sekce písně zvlášť a nakonec celou píseň. Údery se počítají – brnkni, když akord dojede k čáře.'
+      : `Nejdřív se nauč každou část zvlášť (klidně na 50 % a se zapnutým „Čekat na mě“), pak je spojuj do delších celků a nakonec zahraj celou skladbu.${p.tune === 'D' ? ' 6. strunu přelaď z E dolů na D.' : ''}`;
+    const chs = chordSong ? `<h3 class="ugrp">Akordy v písni</h3><div class="chlist">${p.chs.map(n => `<button class="ccard mini" data-chordplay="${esc(n)}" aria-label="Přehrát akord ${esc(chordName(n))}"><b>${esc(chordName(n))}</b>${chordSVG(n)}</button>`).join('')}</div>` : '';
+    const arr = p.ar ? ` Úprava pro kytaru (melodie + ${p.ar === 2 ? 'zjednodušený bas' : 'bas'}) a prstoklad: aplikace${p.orig ? ', originál ' + esc(p.orig.replace(/^for /, 'pro ')) : ''}${p.tr ? ', transponováno o ' + Math.abs(p.tr) + ' půltónů ' + (p.tr > 0 ? 'nahoru' : 'dolů') : ''}.` : ' Prstoklad navrhla aplikace.';
+    const src = song
+      ? `Akordy a stavba písně podle běžně publikovaných akordových zápisů, místy zjednodušené. Melodie ani text nejsou součástí (autorská práva). Tempo je přibližné podle nahrávky.${p.tip ? ' ' + esc(p.tip) : ''}`
+      : p.src && p.src.includes('mutopia') ? `Zdroj: <a href="${esc(p.src)}" target="_blank" rel="noopener">Mutopia Project</a> · ${esc(p.lic || 'volná licence')}.${arr}` : esc(p.tip || '');
+    openModal(`<div class="head"><div><h2>${esc(p.t)}</h2><p class="mute">${esc(p.c)}${p.y ? ' (' + esc(p.y) + ')' : ''}${p.op ? ' · ' + esc(p.op) : ''}</p></div><span class="inline">${favBtn(p.id, p.t)}<button class="ibtn" data-close aria-label="Zavřít">✕</button></span></div>
+      <div class="pmeta">${lvDots(p.lv)}<span>${tempoTxt(p)}</span><span>${p.bars} taktů</span><span>${fmtTime(p.sec)}</span>${p.ch ? '<span>s akordovými tvary</span>' : ''}${p.tune ? '<span class="warn">ladění drop D</span>' : ''}</div>
+      <p class="hint">${intro}</p>
+      ${chs}
+      ${grp(['part'], chordSong ? 'Sekce písně' : 'Části', '')}
       ${grp(['join', 'half'], 'Spojené celky', 'Hraj delší úseky vcelku, ať navazují.')}
-      ${grp(['whole'], 'Celá skladba', '')}
-      <p class="hint src">Zdroj: <a href="${esc(p.src)}" target="_blank" rel="noopener">Mutopia Project</a> · ${esc(p.lic || 'volná licence')}. Prstoklad navrhla aplikace.</p>`);
+      ${grp(['whole'], chordSong ? 'Celá píseň' : 'Celá skladba', '')}
+      <p class="hint src">${src}</p>`);
   }
 
   function editor(id) {
@@ -463,7 +534,8 @@
 
   R.chords = () => `
     <div class="section-head"><div><h1>Akordy</h1><p>Klikni na akord: poslechneš si ho, zkusíš ho zahrát do mikrofonu nebo spustíš cvičení.</p></div></div>
-    <div class="cgrid">${D.CHORD_LIST.map(([n]) => `<button class="ccard" data-chord="${n}"><b>${esc(chordName(n))}</b>${chordSVG(n)}<span class="stars-mini">${stars(S.stars['ch-' + n] || 0)}</span></button>`).join('')}</div>`;
+    ${D.CHORD_GROUPS.map((g, gi) => gi ? `<h2 class="cgrp">${g}</h2>
+    <div class="cgrid">${D.CHORD_LIST.filter(c => c[3] === gi).map(([n]) => `<button class="ccard" data-chord="${n}"><b>${esc(chordName(n))}</b>${chordSVG(n)}<span class="stars-mini">${stars(S.stars['ch-' + n] || 0)}</span></button>`).join('')}</div>` : '').join('')}`;
 
   function chordModal(n) {
     openModal(`
@@ -638,7 +710,7 @@
         <textarea id="xTxt" readonly>${esc(json)}</textarea>
         <div class="acts"><button class="btn primary" id="xCopy">Kopírovat</button><button class="btn" id="xDl">Stáhnout soubor</button></div>`);
       $('#xCopy').onclick = async () => { try { await navigator.clipboard.writeText(json); toast('Zkopírováno'); } catch (e) { $('#xTxt').select(); toast('Označeno – zkopíruj ručně'); } };
-      $('#xDl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' })); a.download = 'struna-postup-' + dkey(new Date()) + '.json'; document.body.appendChild(a); a.click(); a.remove(); };
+      $('#xDl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' })); a.download = 'stringrr-postup-' + dkey(new Date()) + '.json'; document.body.appendChild(a); a.click(); a.remove(); };
     };
     $('#sImp').onclick = () => {
       openModal(`<div class="head"><h2>Import postupu</h2><button class="ibtn" data-close aria-label="Zavřít">✕</button></div>
@@ -651,12 +723,12 @@
         try {
           const o = JSON.parse($('#iTxt').value);
           if (!o || typeof o !== 'object' || !o.stars) throw new Error();
-          S = Object.assign({ stars: {}, best: {}, xp: 0, days: {}, custom: [] }, o); const key = S.set.apiKey; S.set = Object.assign({}, DEF_SET, o.set || {}); S.set.apiKey = key;
+          S = Object.assign(EMPTY(), o); const key = S.set.apiKey; S.set = Object.assign({}, DEF_SET, o.set || {}); S.set.apiKey = key;
           save(); closeModal(); toast('Postup načten'); render();
-        } catch (err) { toast('Tohle nevypadá jako export ze Struny.'); }
+        } catch (err) { toast('Tohle nevypadá jako export ze STRINGRR.'); }
       };
     };
-    $('#sReset').onclick = () => confirmBox('Smažou se hvězdy, XP, statistiky i vlastní písně. Nastavení zůstane.', 'Vymazat', () => { S = { stars: {}, best: {}, xp: 0, days: {}, custom: [], set: S.set }; save(); render(); toast('Postup vymazán'); });
+    $('#sReset').onclick = () => confirmBox('Smažou se hvězdy, XP, statistiky, historie i vlastní písně. Nastavení a oblíbené zůstanou.', 'Vymazat', () => { S = Object.assign(EMPTY(), { fav: S.fav, set: S.set }); save(); render(); toast('Postup vymazán'); });
   };
   const lvlPct = r => clamp(((20 * Math.log10(Math.max(r, 1e-5)) + 60) / 60) * 100, 0, 100);
   let calib = null;
@@ -680,7 +752,7 @@
   }
 
   /* ================= chat: hledání a přidávání skladeb ================= */
-  const CHAT = [{ who: 'bot', text: 'Ahoj! Napiš, co by sis chtěl zahrát – třeba „Sor“, „Romance“, „lehká etuda“ nebo „těžká klasika“. Najdu to v knihovně' + (S.set.apiKey ? ', a když tam není, zapíšu ti to.' : '. S klíčem Claude AI (Nastavení) ti umím zapsat i skladby, které v knihovně nejsou.'), songs: [] }];
+  const CHAT = [{ who: 'bot', text: 'Ahoj! Napiš, co by sis chtěl zahrát – třeba „Bach“, „Pro Elišku“, „Pink Floyd“, „blues“ nebo „lehká klasika“. Najdu to v knihovně' + (S.set.apiKey ? ', a když tam není, zapíšu ti to.' : '. S klíčem Claude AI (Nastavení) ti umím zapsat i skladby, které v knihovně nejsou.'), songs: [] }];
   let chatBusy = false;
   const norm = t => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const STOP = ['neco', 'chci', 'chtel', 'zahrat', 'pisen', 'pisnicku', 'skladbu', 'skladby', 'skladba', 'nejakou', 'nejaky', 'prosim', 'mam', 'hrat', 'lehkou', 'lehka', 'lehke', 'lehky', 'jednoduchou', 'jednoducha', 'jednoduche', 'snadnou', 'snadna', 'tezkou', 'tezka', 'tezke', 'tezsi', 'pokrocile', 'pokrocilou', 'kytaru', 'kytara', 'pro', 'ktera', 'kterou', 'dej', 'najdi', 'doporuc'];
@@ -693,11 +765,15 @@
     const toks = n.split(/[^a-z0-9]+/).filter(t => t.length >= 3 && !STOP.includes(t));
     const stem = t => (t.length > 5 ? t.slice(0, t.length - 2) : t); // „Mozarta“ → „mozar“
     // obecný dotaz („lehká klasika“, „těžká etuda“) → výběr z databáze podle obtížnosti
+    if (toks.length && toks.every(t => /^(rock|blues)/.test(t))) {
+      const c = toks[0].startsWith('rock') ? 'rock' : 'blues';
+      return DB.filter(p => p.cat === c && lvOk(p)).sort((a, b) => a.d - b.d).slice(0, 10).map(dbItem);
+    }
     if (toks.every(t => /klasik|klasic|vazn|etud/.test(t))) {
       if (!easy && !hard && !toks.length) return [];
       const et = toks.some(t => t.startsWith('etud'));
-      const l = DB.filter(p => lvOk(p) && (!et || p.k.includes('etud')));
-      return l.sort((a, b) => (hard ? b.d - a.d : a.d - b.d)).slice(0, 8).map(dbItem);
+      const l = DB.filter(p => p.cat === 'klasika' && lvOk(p) && (!et || p.k.includes('etud')));
+      return l.sort((a, b) => (b.f ? 1 : 0) - (a.f ? 1 : 0) || (hard ? b.d - a.d : a.d - b.d)).slice(0, 8).map(dbItem);
     }
     const les = pool.map(l => {
       const hay = norm([l.title, l.composer || '', l.keys || '', l.course ? l.course.title : ''].join(' '));
@@ -726,19 +802,19 @@
         properties: { title: { type: 'string' }, composer: { type: 'string' }, kind: { type: 'string', enum: ['notes', 'chords'] }, bpm: { type: 'integer' }, sig: { type: 'integer' }, seq: { type: 'string' }, tip: { type: 'string' } } } },
     },
   };
-  const SYSTEM = `Jsi učitel kytary v aplikaci Struna pro samouka-začátečníka. Odpovídáš česky, krátce a přátelsky.
+  const SYSTEM = `Jsi učitel kytary v aplikaci STRINGRR pro samouka-začátečníka. Odpovídáš česky, krátce a přátelsky.
 Uživatel hledá skladby ke cvičení. Když skladba už je v knihovně (seznam níže), dej její id do "existing". Když tam není, zapiš ji do "songs" (nejvýš 3 skladby).
 Zapisuj jen díla volná autorsky (klasická hudba, lidové a tradiční písně). U skladeb chráněných autorským právem melodii nezapisuj – vysvětli to v "reply" a nabídni podobnou volnou skladbu.
 Notový zápis pro "seq" (kind "notes"): tóny mezinárodně s oktávou, oddělené mezerou: C4 D#4 Bb3 F#3 (B = h, Bb = b). Délka v dobách za dvojtečkou: E4:2 D4:.5 (bez dvojtečky = 1 doba). Pauza: r:1. Rozsah kytary v 1. poloze E2 až C5, ideálně E3–G4; transponuj nebo posuň o oktávu, aby se to dalo hrát na prvních pražcích. Nejdřív zapiš jen hlavní téma nebo první frázi (16–60 tónů), zjednoduš ozdoby.
 Basy: pokud skladba má basový hlas, VŽDY ho zapiš taky. Tóny hrané najednou spoj znakem + a každému dej vlastní délku, např. 1/0:.5+5/3:1 (melodie e struna prázdná osminu, bas C3 na struně A čtvrtku). Čas se posune o nejkratší délku ve skupině. Pro souzvuky používej zápis struna/pražec (struna 1 = tenká e, 6 = tlustá E), dva tóny nesmí být na stejné struně.
 Akordový zápis (kind "chords"): Am:4 C:4 (jeden úder, akord trvá 4 doby) nebo G*4 (4 údery po jedné době). Povolené akordy: ${Object.keys(D.CHORDS).join(', ')}.
 bpm = originální tempo skladby (uživatel si ho zpomalí sám), sig 2, 3 nebo 4. "tip" = jedna věta, jak skladbu cvičit. Noty piš pečlivě a správně – raději kratší úryvek bez chyb.
-Knihovna obsahuje i stovky celých kytarových skladeb (id začíná "mu", obtížnost 1–5). Když se hodí, doporuč nejdřív je – přes "existing".`;
+Knihovna obsahuje stovky celých skladeb velkých skladatelů upravených pro kytaru (obtížnost 1–5) a rockové a bluesové písně (akordy a stavba písně). Když se hodí, doporuč nejdřív je – přes "existing".`;
   async function askClaude(text) {
     const Anthropic = await loadSDK();
     const client = new Anthropic({ apiKey: S.set.apiKey, dangerouslyAllowBrowser: true });
     const lib = ALL.concat(S.custom).filter(l => l.song).map(l => `${l.id}: ${l.composer ? l.composer + ' – ' : ''}${l.title}`)
-      .concat(DB.map(p => `${p.id}: ${p.c} – ${p.t} (obtížnost ${p.lv}/5)`)).join('\n');
+      .concat(DB.map(p => `${p.id}: ${p.c} – ${p.t} (${p.cat}, obtížnost ${p.lv}/5)`)).join('\n');
     const hist = CHAT.slice(1).slice(-8).filter(m => m.text).map(m => ({ role: m.who === 'me' ? 'user' : 'assistant', content: m.text }));
     if (!hist.length || hist[hist.length - 1].role !== 'user') hist.push({ role: 'user', content: text });
     const messages = [{ role: 'user', content: `Knihovna aplikace (id: název):\n${lib}` }, { role: 'assistant', content: 'Rozumím, knihovnu znám.' }].concat(hist);
@@ -773,7 +849,7 @@ Knihovna obsahuje i stovky celých kytarových skladeb (id začíná "mu", obtí
     if (!S.set.apiKey) {
       CHAT.push(found.length
         ? { who: 'bot', text: 'Tohle mám v knihovně:', songs: found }
-        : { who: 'bot', text: 'V knihovně jsem nic takového nenašel. Abych ti skladbu zapsal, vlož v Nastavení klíč Claude AI. Mezitím zkus třeba „Mozart“, „Beethoven“ nebo „klasika“.', songs: [] });
+        : { who: 'bot', text: 'V knihovně jsem nic takového nenašel. Abych ti skladbu zapsal, vlož v Nastavení klíč Claude AI. Mezitím zkus třeba „Mozart“, „Beethoven“, „rock“ nebo „blues“.', songs: [] });
       chatRender(); return;
     }
     chatBusy = true; chatRender();
@@ -826,7 +902,7 @@ Knihovna obsahuje i stovky celých kytarových skladeb (id začíná "mu", obtí
     try { ev = await lessonEvents(L); } catch (e) { toast('Skladbu se nepodařilo načíst' + (navigator.onLine ? '.' : ' – jsi offline a tahle skladba ještě není uložená.')); return; }
     if (tok !== opening) return;
     if (!ev.length) { toast('Lekce je prázdná.'); return; }
-    closeModal();
+    closeModal(); pushHist(L);
     const end = Math.max(...ev.map(e => e.t + e.d));
     P = { L, ev, hasGroups: ev.some(e => e.kind === 'g'), hasLabs: ev.some(e => e.lab), end, bars: barLines(L, end), demo: false, practice: 0, fx: [], parts: [] };
     $('#pTitle').textContent = L.title;
@@ -1216,14 +1292,16 @@ Knihovna obsahuje i stovky celých kytarových skladeb (id začíná "mu", obtí
   /* ================= delegace kliknutí ================= */
   document.addEventListener('click', e => {
     const v = e.target.closest('[data-pv]'); if (v) { if (PV.id === v.dataset.pv) stopPreview(); else startPreview(v.dataset.pv); return; }
+    const fv = e.target.closest('[data-fav]'); if (fv) { toggleFav(fv.dataset.fav); return; }
     const pc = e.target.closest('[data-piece]'); if (pc) { pieceModal(pc.dataset.piece); return; }
     const p = e.target.closest('[data-play]'); if (p) { openLesson(p.dataset.play); return; }
+    const cp = e.target.closest('[data-chordplay]'); if (cp) { AU.ensure(); AU.chord(D.CHORDS[cp.dataset.chordplay].frets, D.OPEN); return; }
     const c = e.target.closest('[data-chord]'); if (c) { chordModal(c.dataset.chord); return; }
     const ed = e.target.closest('[data-edit]'); if (ed) { editor(ed.dataset.edit); return; }
     const t = e.target.closest('[data-tone]'); if (t) { AU.ensure(); AU.note(+t.dataset.tone, 0, 0.7); }
   });
 
-  if (/debug/.test(location.search)) window.__struna = { get P() { return P; }, AU, setThr: v => { BASS_THR = v; } };
+  if (/debug/.test(location.search)) window.__stringrr = { get P() { return P; }, AU, setThr: v => { BASS_THR = v; } };
   route();
   requestAnimationFrame(loop);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
