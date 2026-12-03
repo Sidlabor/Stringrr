@@ -1305,6 +1305,9 @@ Knihovna obsahuje stovky celých skladeb velkých skladatelů upravených pro ky
   route();
   requestAnimationFrame(loop);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {}));
+    // nová verze aplikace převzala řízení → jednou obnov stránku, ať se hned použije
+    let hadCtrl = !!navigator.serviceWorker.controller, reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtrl && !reloaded && !(P && P.playing)) { reloaded = true; location.reload(); } hadCtrl = true; });
   }
 })();
