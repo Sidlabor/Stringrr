@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#17110f">
+<meta name="theme-color" content="#0f1218">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,17 +13,19 @@
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=Rubik:wght@400;500;700;800&display=swap">
 <link rel="stylesheet" href="css/app.css">
-<title>STRINGRR – kytarová škola</title>
+<script>try{document.documentElement.dataset.theme=(JSON.parse(localStorage.getItem('stringrr.v1')||'{}').set||{}).theme||'dark'}catch(e){document.documentElement.dataset.theme='dark'}</script>
+<title>STRINGRR – kytara a klávesy</title>
 </head>
 <body>
 <div id="app">
   <nav id="nav" aria-label="Hlavní menu">
     <a class="brand" href="#home" aria-label="STRINGRR – domů">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3c7 0 12 3 12 9 0 8-7 16-12 17C11 28 4 20 4 12c0-6 5-9 12-9z" fill="var(--acc)"/><path d="M9 11h14M8.5 15h15M9.5 19h13" stroke="#17110f" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3c7 0 12 3 12 9 0 8-7 16-12 17C11 28 4 20 4 12c0-6 5-9 12-9z" fill="var(--acc)"/><path d="M9 11h14M8.5 15h15M9.5 19h13" stroke="var(--acc-ink)" stroke-width="1.6" stroke-linecap="round"/></svg>
       <span>STRINGRR</span>
     </a>
+    <div class="inst seg" id="navInst" role="group" aria-label="Nástroj"></div>
     <div class="tabs" role="tablist"></div>
   </nav>
   <main id="main" tabindex="-1"></main>
@@ -37,7 +39,8 @@
     <div class="p-title"><b id="pTitle"></b><span id="pSub"></span></div>
     <div class="p-score"><span id="pCombo"></span><b id="pScore">0</b></div>
   </header>
-  <div class="p-progress"><i id="pProg"></i></div>
+  <div class="p-line" id="pLine" title="Táhni po ose a označ úsek, který chceš trénovat. Klepnutím přeskočíš."><canvas id="tl" aria-hidden="true"></canvas></div>
+  <div class="p-key" id="pKey" aria-label="Klíč: barva = prst"></div>
   <div class="p-body">
   <div class="p-stage">
     <canvas id="hw"></canvas>
@@ -54,15 +57,19 @@
     <button id="pRestart" class="ibtn" aria-label="Od začátku">
       <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
-    <label class="sel"><span>Tempo</span>
-      <select id="pSpeed">
-        <option value="0.25">25 %</option><option value="0.35">35 %</option><option value="0.5">50 %</option><option value="0.6">60 %</option><option value="0.75">75 %</option>
-        <option value="0.9">90 %</option><option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option>
-      </select>
-    </label>
+    <div class="tempo" role="group" aria-label="Tempo">
+      <input type="range" id="pSpeed" min="20" max="150" step="1" aria-label="Tempo v procentech">
+      <label><input type="number" id="pPct" min="10" max="200" step="1" inputmode="numeric" aria-label="Tempo v procentech originálu">%</label>
+      <label><input type="number" id="pBpm" min="5" max="400" step="1" inputmode="numeric" aria-label="Tempo v úderech za minutu">BPM</label>
+    </div>
+    <div class="chips">
+    <button id="pLoop" class="chip" aria-pressed="false" title="Po dojetí na konec začne znovu od začátku (skladby nebo označeného úseku)">Dokola</button>
+    <button id="pSec" class="chip" aria-pressed="false" title="Vybrat takty, které chceš trénovat">Úsek</button>
+    <button id="pSet" class="chip" aria-pressed="false" title="Obtížnost, rytmus a nástroj">Obtížnost</button>
     <button id="pWait" class="chip" aria-pressed="false" title="Hra se zastaví a počká, až zahraješ správně">Čekat na mě</button>
     <button id="pMetro" class="chip" aria-pressed="false">Metronom</button>
     <button id="pDemo" class="chip" aria-pressed="false" title="Aplikace zahraje ukázku, nic se nehodnotí">Poslech</button>
+    </div>
   </footer>
 </section>
 
@@ -71,6 +78,8 @@
 
 <script src="js/data.js"></script>
 <script src="db/index.js"></script>
+<script src="js/arrange.js"></script>
+<script src="js/online.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/app.js"></script>
 </body>

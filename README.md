@@ -1,13 +1,20 @@
-# STRINGRR – kytarová škola
+# STRINGRR – kytara a klávesy
 
-Osobní aplikace na učení kytary: noty a akordy jedou po „dálnici“ šesti strun a aplikace přes mikrofon poslouchá, co hraješ.
+Osobní aplikace na učení kytary a kláves: noty a akordy jedou po „dálnici“ (u kláves padají na klaviaturu) a aplikace poslouchá, co hraješ.
 
 ## Co umí
 - **Kurzy** (Základy → První tóny → Melodie → Akordy → Rytmus), hvězdičky, XP, denní cíl a série dní
 - **Rozpoznávání tónů i akordů** z mikrofonu, hodnocení načasování (Perfektní / Dobře / Vedle)
 - **Čekat na mě**: hra se zastaví, dokud nezahraješ správně
-- **Tempo** 25–125 %, **metronom**, **Poslech** (aplikace zahraje ukázku)
-- **Akordy**: 44 tvarů (základní, septakordy, barré, power akordy), diagramy, přehrání a živá kontrola
+- **Barvy = prsty** (kytara i klávesy), klíč je vidět i během hraní
+- **Úsek**: táhni po časové ose (nebo tlačítko Úsek), úseky jdou pojmenovat a uložit; **Dokola** hraje pořád znovu s odpočtem
+- **Obtížnost 1–3** u každé skladby: jen melodie → hlavní basy → celá úprava (u akordů: změny → čtvrtě → celý rytmus)
+- **Akordy se směrem úderu a důrazy** (šipky ↓ ↑), volba rytmu v nastavení skladby
+- **Klávesy**: vlastní kurzy, prstoklad pro obě ruce, vstup mikrofonem, přes MIDI (Chrome, Edge) nebo klepáním na obrazovku
+- **Tři motivy**: Tmavý, Cyberpunk, Minimal (Nastavení)
+- **Vlastní kategorie** a řazení písní (štítek u skladby)
+- **Tempo** plynule 10–200 % nebo přímo v BPM, **metronom**, **Poslech** (aplikace zahraje ukázku)
+- **Akordy**: základní, septakordy, barré, power akordy a všechny další tóniny, diagramy, přehrání a živá kontrola
 - **Ladička** s ručičkou a referenčními tóny
 - **Oblíbené** (srdíčko u skladby) a **Historie** (posledních 10 hraných skladeb) v Písních
 - **Vlastní písně**: zápis tónů (`E4 G3:2`, `2/3`) nebo akordů (`Am:4 G*4`)
@@ -19,7 +26,7 @@ Osobní aplikace na učení kytary: noty a akordy jedou po „dálnici“ šesti
 - Každá položka má **obtížnost 1–5** a je rozdělená na **části** (u klasiky po taktech, u písní po sekcích). Postup: části po jedné → spojené celky → celá skladba.
 - **Akordové tvary**: kde jdou tóny zahrát z tvaru akordu, je nad strunami **štítek akordu** a vpravo jeho diagram (i když mezi tóny akordu projde jeden dva cizí tóny).
 - **Šipka** v seznamu pustí ukázku bez otevření tabulatury; dalším kliknutím ji zastavíš.
-- **Tempo klasiky je originální** (podle zdroje). Zpomal si ho dole v přehrávači (25–125 %).
+- **Tempo klasiky je originální** (podle zdroje). Zpomal si ho dole v přehrávači (10–200 %).
 - Prstoklad (struna/pražec) navrhuje převodník automaticky – preferuje nízké polohy a akordové tvary.
 - Databázi vyrábí skripty v `tools/` (viz `tools/mutopia/README.md`).
 
@@ -43,14 +50,17 @@ Při prvním spuštění lekce povol mikrofon.
 4. **Automaticky nastavit**: 2 s buď potichu, aplikace si nastaví práh sama.
 5. Windows: Nastavení → Ochrana osobních údajů → Mikrofon → povolit přístup aplikacím i prohlížeči. V prohlížeči ikonka zámku vlevo od adresy → Mikrofon → Povolit.
 
-## Chat „Najdi skladbu“ (Písně)
-- Bez klíče hledá ve vestavěné knihovně (skladatel, název, „rock“, „blues“, „lehká klasika“…).
-- S API klíčem Claude (Nastavení → Claude AI) zapíše i skladby, které v knihovně nejsou – jen volná díla (klasika, lidovky). Klíč získáš na https://console.anthropic.com → API Keys. Platí se podle spotřeby.
+## Přidat písničku (Písně)
+Napiš název → vyber nahrávku → pusť si ukázku variant → Přidat.
+- Názvy a ukázky nahrávek: iTunes Search. Akordy a stavba: komunitní databáze **Chordonomicon** (Hugging Face, licence CC BY-NC 4.0, jen nekomerčně), propojená přes ListenBrainz. Hledaný text se těmto službám posílá.
+- Databáze má zhruba polovinu známých písní. Když přesná nahrávka chybí, nabídnou se stejnojmenné písně od jiných interpretů (nemusí to být tatáž píseň).
+- Tempo je **odhad** z 30s ukázky, občas poloviční nebo dvojnásobné (tlačítka ½× a 2×). Délky akordů jsou také přibližné; obojí jde upravit tužkou.
+- S API klíčem Claude (Nastavení → Claude AI) zapíše aplikace i písně mimo databázi; u chráněných písní jen akordy. Platí se podle spotřeby.
 
 ## Tipy
 - Hraj v tichu, telefon/notebook dej 30–80 cm od kytary.
 - Když aplikace neslyší tiché tóny nebo naopak reaguje na šum, uprav **Nastavení → Práh hlasitosti** (je tam i měřák).
 - Když hra hlásí pozdní zásahy, i když hraješ přesně, zvyš **Zpoždění mikrofonu** (Bluetooth sluchátka 150–250 ms).
 - Postup se ukládá zvlášť v každém zařízení. Přenos udělej přes **Nastavení → Exportovat / Importovat**.
-- Po úpravě souborů zvyš verzi v `sw.js` (`stringrr-v1` → `stringrr-v2`), aby se v telefonu načetla nová verze.
+- Po úpravě souborů zvyš verzi v `sw.js` (např. `stringrr-v3` → `stringrr-v4`), aby se v telefonu načetla nová verze.
 - Postup ze staré verze (Struna) se načte automaticky.
