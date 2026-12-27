@@ -9,7 +9,7 @@
 
   /* ================= stav ================= */
   const KEY = 'stringrr.v1', OLD_KEY = 'struna.v1'; // postup ze staré verze (Struna) se načte
-  const DEF_SET = { latency: 80, gate: 0.005, boost: 3, micId: '', apiKey: '', strict: false, czech: true, goal: 15, metro: true, wait: false, speed: 1, clickVol: 0.6, theme: 'dark', inst: 'guitar', lvl: 3, loop: false, midi: false };
+  const DEF_SET = { latency: 80, gate: 0.005, boost: 3, micId: '', apiKey: '', strict: false, czech: true, goal: 15, metro: true, wait: false, speed: 1, clickVol: 0.6, theme: 'dark', inst: 'guitar', lvl: 3, loop: false, midi: false, asideGuitar: true, asidePiano: false };
   let S;
   try { S = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY) || '{}'); } catch (e) { S = {}; }
   const EMPTY = () => ({ stars: {}, best: {}, xp: 0, days: {}, custom: [], fav: {}, hist: [], last: {}, lvl: {}, pat: {}, secs: {}, cats: [], catOf: {} });
@@ -1060,10 +1060,14 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
   const lockOn = async () => { try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) { wake = null; } };
   const lockOff = () => { try { if (wake) wake.release(); } catch (e) { /* */ } wake = null; };
 
+  // panel s hmatem jde schovat zvlášť pro kytaru a klávesy (u kláves je nápověda přímo na klaviatuře)
+  const asideKey = () => (P.o.inst === 'piano' ? 'asidePiano' : 'asideGuitar');
+  function toggleAside() { if (!P) return; S.set[asideKey()] = !S.set[asideKey()]; save(); P.asideKey = ''; syncCtrl(); }
   function setChip(id, on) { $(id).setAttribute('aria-pressed', on ? 'true' : 'false'); }
   function setSpeed(v) { S.set.speed = clamp(+(+v).toFixed(3), 0.1, 2); save(); syncCtrl(); }
   function syncCtrl() {
     setChip('#pWait', S.set.wait); setChip('#pMetro', S.set.metro); setChip('#pDemo', P && P.demo); setChip('#pLoop', S.set.loop);
+    if (P) { const on = S.set[asideKey()]; setChip('#pView', on); $('#pAside').hidden = !on; }
     const sp = S.set.speed, set = (id, v) => { const el = $(id); if (document.activeElement !== el || el.type === 'range') el.value = v; };
     set('#pSpeed', Math.round(sp * 100)); set('#pPct', Math.round(sp * 100)); if (P) set('#pBpm', Math.round(P.L.bpm * sp));
     if (P) {
@@ -1134,7 +1138,7 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
   function center(html) { $('#pCenter').innerHTML = html; }
   function startCard(err) {
     const L = P.L, pn = P.o.inst === 'piano';
-    const how = pn ? 'Barevné sloupečky padají na klaviaturu. Zmáčkni klávesu, když sloupeček dopadne. Číslo a barva = prst.'
+    const how = pn ? 'Barevné sloupečky padají na klaviaturu. Zmáčkni klávesu, když sloupeček dopadne. Číslo a barva = prst. Na klaviatuře: celá barevná klávesa = hraj teď, štítek s číslem = co přijde (čím menší a světlejší, tím později).'
       : P.chords ? 'Blok = akord, barva u struny = prst. Šipky dole ukazují směr úderu: ↓ dolů (od tlusté struny), ↑ nahoru. Velká zvýrazněná šipka = důraz.'
         : 'Řádek = struna, číslo = pražec, barva = prst. Brnkni, když kolečko dojede k čáře.';
     center(`<div class="p-card">
@@ -1242,6 +1246,8 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
   $('#pSet').onclick = () => { if (P) optModal(); };
   $('#pWait').onclick = () => { S.set.wait = !S.set.wait; if (S.set.wait && P) P.usedWait = true; save(); syncCtrl(); toast(S.set.wait ? 'Hra počká, až zahraješ správně' : 'Hra jede v tempu'); };
   $('#pMetro').onclick = () => { S.set.metro = !S.set.metro; save(); syncCtrl(); };
+  $('#pView').onclick = toggleAside;
+  $('#pAside').onclick = e => { if (e.target.closest('.x')) toggleAside(); };
   $('#pDemo').onclick = () => {
     if (!P) return;
     const d = !P.demo; flushPractice(); resetRun(); P.demo = d; syncCtrl();
@@ -1255,6 +1261,7 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
     else if (e.key === 'Escape') closePlayer();
     else if (e.key === 'r' || e.key === 'R') restart();
     else if (e.key === 'l' || e.key === 'L') $('#pLoop').click();
+    else if (e.key === 'n' || e.key === 'N') toggleAside();
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
@@ -1352,7 +1359,7 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
   const isP = () => P.o.inst === 'piano';
   function laneY(s) { const top = Math.max(P && (P.hasLabs || P.chords) ? (CH > 330 ? 92 : CH < 240 ? 44 : 58) : 40, CH * 0.13), bot = P && P.chords ? clamp(CH * 0.2, 46, 84) : Math.max(34, CH * 0.1); return top + (5 - s) * ((CH - top - bot) / 5); }
   function hitX() { return Math.round(clamp(CW * 0.2, 64, 190)); }
-  const kbH = () => clamp(CH * 0.27, 62, 150);
+  const kbH = () => clamp(CH * 0.32, 74, 180);
   function evPos(e) {
     if (isP()) return { x: keyRect(e.m).cx, y: CH - kbH() - 14 };
     return { x: hitX(), y: e.kind === 'n' ? laneY(e.s) : CH / 2 };
@@ -1530,10 +1537,6 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
       if (e.kind === 'c') drawStroke(e, now, X, r, yTop, yBot);
       else {
         const x = X(e.t), ps = e.parts || [e], age = e.hitAt ? (now - e.hitAt) / 1000 : 0;
-        if (ps.length > 1) { // svislá spojnice = hraj najednou
-          const ys = ps.map(q => laneY(q.s)); g.strokeStyle = TH.ink; g.lineWidth = 3;
-          al(0.55, () => { g.beginPath(); g.moveTo(x, Math.min(...ys)); g.lineTo(x, Math.max(...ys)); g.stroke(); });
-        }
         for (const q of ps) {
           const y = laneY(q.s), col = fCol(q.g, 'guitar'), w = X(e.t + q.d) - x;
           if (w > r * 2.2) al(0.3, () => { g.fillStyle = col; rr(x, y - r * 0.32, w - 6, r * 0.64, r * 0.32); g.fill(); });
@@ -1591,6 +1594,28 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
     if (SArr.isBlack(m)) { const bw = w * 0.64; return { x: i * w - bw / 2, w: bw, cx: i * w, black: true }; }
     return { x: i * w, w, cx: i * w + w / 2, black: false };
   }
+  // co přijde: nejbližší tři různé hmaty; stejný hmat zahraný víckrát za sebou se počítá jednou
+  function keyHints(beat) {
+    const out = new Map(), sets = [];
+    for (const e of P.act) {
+      if (e.st !== 0 || e.t <= beat) continue;
+      const ps = e.parts || [e], id = ps.map(q => q.m).sort((a, b) => a - b).join();
+      if (sets.includes(id)) continue;
+      if (sets.length === 3) break;
+      for (const q of ps) if (!out.has(q.m)) out.set(q.m, { q, rank: sets.length, t: e.t });
+      sets.push(id);
+    }
+    return out;
+  }
+  // štítek s číslem prstu na klávese; obrys = levá ruka, stejně jako u sloupečků
+  function keyTag(k, q, rank, kh) {
+    const s = [1, 0.8, 0.66][rank], w = Math.min(k.w - 2, 34) * (k.w < 18 ? 1 : s), h = Math.max(w, 20 * s), y = CH - kh + kh * (k.black ? 0.42 : 0.76), col = fCol(q.g, 'piano'), left = q.h === 'L';
+    al([1, 0.8, 0.5][rank], () => {
+      g.fillStyle = left ? '#fff' : col; rr(k.cx - w / 2, y - h / 2, w, h, Math.min(w / 2, 9)); g.fill();
+      g.strokeStyle = left ? col : '#0b0f16'; g.lineWidth = left ? Math.min(3, w / 5) : 1; g.stroke();
+      g.fillStyle = left ? '#0b0f16' : TH.note; font(800, clamp(w * 0.72, 9, 18)); g.fillText(String(q.g || ''), k.cx, y + 1);
+    });
+  }
   function drawPiano(now) {
     const kh = kbH(), y0 = CH - kh, ppb = clamp(CH * 0.17, 46, 120), beat = P.beat, [lo, hi] = P.kr, Y = t => y0 - (t - beat) * ppb;
     const t1 = beat + y0 / ppb + 1;
@@ -1606,7 +1631,7 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
       for (const q of e.parts || [e]) {
         const end = e.t + (q.d || e.d); if (end < beat - 0.05) continue;
         const k = keyRect(q.m), col = fCol(q.g, 'piano'), yb = Math.min(y0, Y(e.t)), yt = Y(end) + 3, left = q.h === 'L', w = Math.min(k.w - 2, 58), x = k.cx - w / 2;
-        if (e.t <= beat && (won(e) || e.st === 0)) lit.set(q.m, col);
+        if (e.t <= beat && (e.st === 0 || (won(e) && end > beat))) lit.set(q.m, { q, col, now: e.st === 0 });
         if (yb - yt < 1) continue;
         g.globalAlpha = dim(e);
         if (won(e) || TH.cyber) { g.shadowColor = col; g.shadowBlur = won(e) ? 16 : 7; }
@@ -1617,12 +1642,17 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
       }
     }
     g.fillStyle = P.waiting ? TH.acc : TH.ink; g.fillRect(0, y0 - 3, CW, 3);
+    const hints = keyHints(beat);
     for (const pass of [false, true]) for (let m = lo; m <= hi; m++) {
       const k = keyRect(m); if (k.black !== pass) continue;
-      const h = pass ? kh * 0.62 : kh;
-      g.fillStyle = lit.get(m) || (K.down.has(m) ? TH.acc : pass ? '#15181f' : '#fafbfd');
-      rr(k.x + 0.5, y0, k.w - 1, h, 3); g.fill(); g.strokeStyle = '#7d8593'; g.lineWidth = 1; g.stroke();
-      if (!pass && (k.w > 20 || m % 12 === 0)) { g.fillStyle = '#4a5160'; font(700, clamp(k.w * 0.42, 8, 13)); g.fillText(m % 12 === 0 && k.w > 24 ? noteName(m) : pcName(m), k.cx, CH - 10); }
+      const h = pass ? kh * 0.62 : kh, on = lit.get(m), hint = hints.get(m);
+      g.fillStyle = on ? on.col : K.down.has(m) ? (pass ? '#667083' : '#b4bcc9') : pass ? '#15181f' : '#fafbfd';
+      rr(k.x + 0.5, y0, k.w - 1, h, 3); g.fill();
+      // nejbližší klávesa se vybarvuje, jak se blíží její čas
+      if (!on && hint && hint.rank === 0) al(0.2 + 0.4 * clamp(1 - (hint.t - beat), 0, 1), () => { g.fillStyle = fCol(hint.q.g, 'piano'); g.fill(); });
+      g.strokeStyle = '#7d8593'; g.lineWidth = 1; g.stroke();
+      if (on) keyTag(k, on.q, 0, kh); else if (hint) keyTag(k, hint.q, hint.rank, kh);
+      if (!pass && (k.w > 20 || m % 12 === 0) && (kh > 100 || !(on || hint))) { g.fillStyle = '#4a5160'; font(700, clamp(k.w * 0.42, 8, 13)); g.fillText(m % 12 === 0 && k.w > 24 ? noteName(m) : pcName(m), k.cx, CH - 10); }
     }
     if (P.waiting) { font(600, 14); g.fillStyle = TH.acc; g.fillText('Čekám, až zahraješ…', CW / 2, 16); }
   }
@@ -1646,6 +1676,7 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
       $('#pHeard').textContent = txt;
     } else $('#pHeard').textContent = P.demo ? 'Ukázka' : '—';
     // panel s hmatem
+    if (!S.set[asideKey()]) return;
     const cur = P.act.find(e => e.st === 0) || P.act[P.act.length - 1];
     const i = P.ev.indexOf(cur), nxt = P.ev.slice(i + 1).find(e => (e.kind === 'c' ? e.chord !== cur.chord : true));
     const key = (cur.kind === 'c' ? cur.chord + (nxt ? nxt.chord : '') : i) + (S.set.czech ? 'c' : 'e');
@@ -1660,6 +1691,7 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
       const shape = cur.cl && D.CHORDS[cur.cl] ? `<div class="now">${chordSVG(cur.cl, 'guitar')}<div class="lab">Tvar ${esc(chordName(cur.cl))}</div></div>` : '';
       a.innerHTML = shape + `<div class="fb">${fretSVG(cur.parts || [cur])}<div class="lab">${cur.parts ? 'Najednou: ' + cur.parts.map(q => noteName(q.m)).join(' + ') : `${noteName(cur.m)} · struna ${strNames()[cur.s]} · ${cur.f ? cur.f + '. pražec, ' + fName(cur.g, 'guitar') : 'prázdná'}`}</div></div>`;
     }
+    a.insertAdjacentHTML('beforeend', '<button class="x" aria-label="Schovat náhled" title="Schovat náhled">✕</button>');
   }
 
   function playerFrame(dt, now) {

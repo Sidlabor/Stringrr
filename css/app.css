@@ -181,7 +181,10 @@ label.field { display: grid; gap: 6px; font-weight: 500; }
 .meter i { display: block; height: 100%; width: 0; background: var(--ok); }
 .p-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 0; }
 .p-aside { background: var(--panel); border-left: 1px solid var(--line); padding: 14px 12px; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; min-width: 140px; overflow: hidden; }
-.p-aside:empty { display: none; }
+.p-aside:empty, .p-aside[hidden] { display: none; }
+.p-aside { position: relative; }
+.p-aside .x { position: absolute; top: 4px; right: 4px; width: 40px; height: 40px; border: 0; background: transparent; color: var(--mute); font-size: 16px; }
+.p-aside .x:hover { color: var(--ink); }
 @media (max-width: 700px) {
   .p-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   .p-aside { flex-direction: row; border-left: 0; border-top: 1px solid var(--line); padding: 8px 12px; align-items: end; }

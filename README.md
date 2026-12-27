@@ -11,6 +11,8 @@ Osobní aplikace na učení kytary a kláves: noty a akordy jedou po „dálnici
 - **Obtížnost 1–3** u každé skladby: jen melodie → hlavní basy → celá úprava (u akordů: změny → čtvrtě → celý rytmus)
 - **Akordy se směrem úderu a důrazy** (šipky ↓ ↑), volba rytmu v nastavení skladby
 - **Klávesy**: vlastní kurzy, prstoklad pro obě ruce, vstup mikrofonem, přes MIDI (Chrome, Edge) nebo klepáním na obrazovku
+- **Nápověda na klaviatuře**: celá barevná klávesa = hraj teď, štítek s číslem prstu = co přijde (tři nejbližší hmaty)
+- **Náhled** (tlačítko v přehrávači, křížek na panelu nebo klávesa N): panel s hmatem jde schovat, tabulatura se roztáhne. Pamatuje se zvlášť pro kytaru a klávesy
 - **Tři motivy**: Tmavý, Cyberpunk, Minimal (Nastavení)
 - **Vlastní kategorie** a řazení písní (štítek u skladby)
 - **Tempo** plynule 10–200 % nebo přímo v BPM, **metronom**, **Poslech** (aplikace zahraje ukázku)
@@ -62,5 +64,5 @@ Napiš název → vyber nahrávku → pusť si ukázku variant → Přidat.
 - Když aplikace neslyší tiché tóny nebo naopak reaguje na šum, uprav **Nastavení → Práh hlasitosti** (je tam i měřák).
 - Když hra hlásí pozdní zásahy, i když hraješ přesně, zvyš **Zpoždění mikrofonu** (Bluetooth sluchátka 150–250 ms).
 - Postup se ukládá zvlášť v každém zařízení. Přenos udělej přes **Nastavení → Exportovat / Importovat**.
-- Po úpravě souborů zvyš verzi v `sw.js` (např. `stringrr-v3` → `stringrr-v4`), aby se v telefonu načetla nová verze.
+- Po úpravě souborů zvyš verzi v `sw.js` (např. `stringrr-v4` → `stringrr-v5`), aby se v telefonu načetla nová verze.
 - Postup ze staré verze (Struna) se načte automaticky.
