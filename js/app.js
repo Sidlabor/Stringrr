@@ -40,7 +40,37 @@
   const ALL = [];
   D.COURSES.forEach(c => c.lessons.forEach(l => { l.course = c; ALL.push(l); }));
   const TEMP = {};
-  const findLesson = id => ALL.find(l => l.id === id) || S.custom.find(l => l.id === id) || TEMP[id] || dbLesson(id);
+  const ALLI = new Map(ALL.map(l => [l.id, l])), CIX = { a: null, n: 0, m: null }; // rejstřík vlastních písní: může jich být tisíc
+  const customOf = id => { if (CIX.a !== S.custom || CIX.n !== S.custom.length) Object.assign(CIX, { a: S.custom, n: S.custom.length, m: new Map(S.custom.map(l => [l.id, l])) }); return CIX.m.get(id); };
+  const findLesson = id => ALLI.get(id) || customOf(id) || TEMP[id] || dbLesson(id);
+
+  /* Zápisy skladeb ze souborů Guitar Pro (seq, bt) jsou v IndexedDB, localStorage pojme jen pár MB.
+     V S.custom má taková skladba ext: 1 a zápis se k ní připojí při prvním otevření (neukládá se s postupem). */
+  const SEQS = (() => {
+    let dbp = null;
+    const open = () => (dbp = dbp || new Promise((ok, no) => {
+      const r = indexedDB.open('stringrr', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('seq');
+      r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); dbp = null; }; ok(r.result); }; r.onerror = () => { dbp = null; no(r.error); };
+    }));
+    const run = async (mode, f) => { const db = await open(); return new Promise((ok, no) => { const t = db.transaction('seq', mode), q = f(t.objectStore('seq')); t.oncomplete = () => ok(q && q.result); t.onerror = t.onabort = () => no(t.error || new Error('idb')); }); };
+    return {
+      get: id => run('readonly', s => s.get(id)),
+      put: list => run('readwrite', s => { list.forEach(([id, x]) => s.put(x, id)); }),
+      del: ids => run('readwrite', s => { ids.forEach(id => s.delete(id)); }),
+      keys: () => run('readonly', s => s.getAllKeys()),
+      async all() { const ids = await this.keys(), v = await run('readonly', s => s.getAll()); return Object.fromEntries(ids.map((k, i) => [k, v[i]])); },
+    };
+  })();
+  const attach = (L, x) => { for (const k of ['seq', 'bt']) Object.defineProperty(L, k, { value: x[k], enumerable: false, writable: true, configurable: true }); return L; };
+  async function hydrate(L) { if (!L.ext || L.seq) return L; const x = await SEQS.get(L.id); if (!x) throw new Error('chybí zápis'); return attach(L, x); }
+  // smaže vlastní písně i všechno, co k nim patří
+  function dropSongs(ids) {
+    const s = new Set(ids), ext = S.custom.filter(l => s.has(l.id) && l.ext).map(l => l.id);
+    S.custom = S.custom.filter(l => !s.has(l.id));
+    for (const k of ['fav', 'catOf', 'secs', 'lvl', 'pat', 'last']) ids.forEach(id => { delete S[k][id]; });
+    save(); if (ext.length) SEQS.del(ext).catch(() => { /* zápis bez písně nevadí */ });
+  }
 
   /* ================= databáze skladeb (db/index.js + db/p/<id>.txt) ================= */
   const DB = window.STRINGRR_DB || [];
@@ -114,10 +144,11 @@
   const optsOf = L => { const k = songKey(L); return { inst: instOf(L), lvl: S.lvl[k] || S.set.lvl, pat: S.pat[k] || SArr.defaultPattern(L) }; };
   // hvězdy se počítají zvlášť pro nástroj a nižší obtížnosti; kytara v plné obtížnosti má původní klíč
   const starSfx = (inst, lvl) => (inst === 'piano' ? '|p' : '') + (lvl < 3 ? '|' + lvl : '');
-  const mayLv = L => (L.kind === 'chords' ? rhythmic(L) : !!L.db || String(L.seq || '').includes('+'));
+  const mayLv = L => (L.kind === 'chords' ? rhythmic(L) : !!L.db || !!L.poly || String(L.seq || '').includes('+'));
   const starKey = L => L.id + starSfx(L.inst ? '' : S.set.inst, mayLv(L) ? S.lvl[songKey(L)] || S.set.lvl : 3);
   const starsOf = (x, p) => S.stars[p ? x + starSfx(S.set.inst, S.lvl[p.id] || S.set.lvl) : starKey(x)] || 0;
   async function lessonEvents(L) {
+    await hydrate(L);
     const o = optsOf(L), sig = L.sig || 4; let raw, barT;
     if (L.db) {
       const seq = await loadSeq(L.pid);
@@ -157,7 +188,7 @@
     try { ev = await lessonEvents(L); } catch (e) { toast('Ukázku se nepodařilo načíst' + (navigator.onLine ? '.' : ' – jsi offline.')); stopPreview(); return; }
     if (PV.id !== id || !ev.length) return;
     PV.ev = ev; PV.capo = L.capo; PV.i = 0; PV.spb = 60 / L.bpm; PV.bus = AU.bus();
-    PV.t0 = AU.ctx.currentTime + 0.12; PV.end = (ev.len || Math.max(...ev.map(e => e.t + e.d))) * PV.spb;
+    PV.t0 = AU.ctx.currentTime + 0.12 - (ev[0].t > (L.sig || 4) ? ev[0].t * PV.spb : 0); PV.end = (ev.len || Math.max(...ev.map(e => e.t + e.d))) * PV.spb;
     PV.timer = setInterval(pvTick, 100); pvTick();
   }
   // 30s ukázka skutečné nahrávky ve výsledcích hledání
@@ -468,7 +499,7 @@
   const DBF = { cat: 'klasika', q: '', lv: 0, comp: '', sort: '', n: 40 };
   const idsOf = c => (c === 'fav' ? favList() : c === 'hist' ? (S.hist || []).map(h => h.id).filter(exists) : c === 'mine' ? S.custom.map(l => l.id).reverse()
     : c.startsWith('u:') ? Object.keys(S.catOf).filter(id => S.catOf[id].includes(c.slice(2)) && exists(id)) : DB.filter(p => (p.cat || 'klasika') === c).map(p => p.id));
-  const lessonSec = l => { if (l.bt) return l.bt[l.bt.length - 1] * 60 / l.bpm; const m = String(l.seq || '').match(/:[\d.]+/g); return m ? m.reduce((a, x) => a + +x.slice(1), 0) * 60 / l.bpm : 30; };
+  const lessonSec = l => { if (l.sec) return l.sec; if (l.bt) return l.bt[l.bt.length - 1] * 60 / l.bpm; const m = String(l.seq || '').match(/:[\d.]+/g); return m ? m.reduce((a, x) => a + +x.slice(1), 0) * 60 / l.bpm : 30; };
   function itemOf(id) {
     const p = DBI.get(id); if (p) return { id, t: p.t, c: p.c, lv: p.lv, d: p.d, sec: p.sec, k: p.k };
     const l = lessonOf(id); return { id, t: l.title, c: l.composer || '', lv: clamp(l.level || 1, 1, 5), d: l.level || 1, sec: lessonSec(l), k: norm(l.title + ' ' + (l.composer || '')) };
@@ -511,7 +542,7 @@
         <h2>Přidat písničku</h2>
         <form id="addForm"><input type="search" id="addIn" value="${esc(ADD.q)}" autocomplete="off" placeholder="Napiš název, klidně i s interpretem…" aria-label="Název písně"><button class="btn primary">Najít</button></form>
         <div id="addRes" class="found" aria-live="polite">${addHTML()}</div>
-        <div class="gpline"><button class="btn" data-gp>Nahrát Guitar Pro</button><small class="mute">Máš soubor .gp, .gpx, .gp5, .gp4 nebo .gp3? Udělám z něj tabulaturu s melodií a basy.</small></div>
+        <div class="gpline"><button class="btn" data-gp>Nahrát Guitar Pro</button>${DIR_OK ? '<button class="btn" data-gpdir>Přidat celou složku</button>' : ''}<small class="mute">Ze souborů .gp, .gpx, .gp5, .gp4 a .gp3 udělám tabulatury s melodií a basy. Můžeš vybrat i víc souborů najednou.</small></div>
       </section>
       <section class="dbsec">
         <div class="seg cats" id="dbCat" role="tablist" aria-label="Kategorie">${catsHTML()}</div>
@@ -531,7 +562,7 @@
       if ($('#catDel')) {
         const id = DBF.cat.slice(2), c = S.cats.find(x => x.id === id);
         $('#catRen').onclick = () => askName('Přejmenovat kategorii', c.name, v => { c.name = v; save(); render(); });
-        $('#catDel').onclick = () => confirmBox(`Smazat kategorii „${c.name}“? Skladby zůstanou v knihovně.`, 'Smazat', () => { S.cats = S.cats.filter(x => x.id !== id); for (const k in S.catOf) { S.catOf[k] = S.catOf[k].filter(x => x !== id); if (!S.catOf[k].length) delete S.catOf[k]; } DBF.cat = 'klasika'; save(); render(); });
+        $('#catDel').onclick = () => delCat(c, () => { S.cats = S.cats.filter(x => x.id !== id); for (const k in S.catOf) { S.catOf[k] = S.catOf[k].filter(x => x !== id); if (!S.catOf[k].length) delete S.catOf[k]; } DBF.cat = 'klasika'; save(); render(); });
       }
     };
     bindFilters();
@@ -548,6 +579,13 @@
   };
 
   /* ---------- vlastní kategorie ---------- */
+  function delCat(c, ok) {
+    const own = S.custom.filter(l => (S.catOf[l.id] || []).includes(c.id)).map(l => l.id);
+    confirmBox(`Smazat kategorii „${c.name}“? Skladby zůstanou v knihovně.`, 'Smazat kategorii', ok);
+    if (!own.length) return;
+    $('#cOk').insertAdjacentHTML('afterend', `<button class="btn danger" id="cAll">Smazat i vlastní skladby v ní (${own.length})</button>`);
+    $('#cAll').onclick = () => { closeModal(); dropSongs(own); ok(); toast(`Smazáno skladeb: ${own.length}`); };
+  }
   function newCat(name) { const c = { id: Date.now().toString(36) + Math.floor(Math.random() * 99), name }; S.cats.push(c); save(); return c; }
   function askName(title, val, ok) {
     openModal(`<div class="head"><h2>${esc(title)}</h2><button class="ibtn" data-close aria-label="Zavřít">✕</button></div>
@@ -607,7 +645,8 @@
   }
 
   function editor(id, pre) {
-    const l = id ? S.custom.find(x => x.id === id) : Object.assign({ title: '', composer: '', kind: 'chords', bpm: 80, sig: 4, seq: '' }, pre);
+    const ex = id && customOf(id); if (ex && ex.ext && !ex.seq) { hydrate(ex).then(() => editor(id), () => toast('Zápis skladby se nepodařilo načíst.')); return; }
+    const l = id ? ex : Object.assign({ title: '', composer: '', kind: 'chords', bpm: 80, sig: 4, seq: '' }, pre);
     let kind = l.kind;
     openModal(`
       <div class="head"><h2>${id ? 'Upravit píseň' : 'Vlastní píseň'}</h2><button class="ibtn" data-close aria-label="Zavřít">✕</button></div>
@@ -636,7 +675,8 @@
       const ev = D.build(obj);
       if (ev.errors.length) { $('#eErr').textContent = 'Nerozumím: ' + ev.errors.slice(0, 6).join(', '); return null; }
       if (!ev.length) { $('#eErr').textContent = 'Zápis je prázdný.'; return null; }
-      const i = S.custom.findIndex(x => x.id === obj.id);
+      if (l.ext) { const x = { seq: obj.seq, bt: l.bt }; delete obj.seq; attach(obj, x); obj.poly = x.seq.includes('+'); SEQS.put([[id, x]]).catch(() => toast('Zápis se nepodařilo uložit.')); }
+      const i = S.custom.findIndex(x => x.id === obj.id); CIX.a = null;
       if (i >= 0) S.custom[i] = obj; else S.custom.push(obj);
       save(); closeModal(); if (view === 'songs') { DBF.cat = 'mine'; render(); }
       return obj;
@@ -645,7 +685,7 @@
     $('#eTap').onclick = () => { const t = performance.now(); if (taps.length && t - taps[taps.length - 1] > 2500) taps.length = 0; taps.push(t); if (taps.length > 8) taps.shift(); if (taps.length > 2) $('#eBpm').value = Math.round(60000 * (taps.length - 1) / (t - taps[0])); };
     $('#eSave').onclick = doSave;
     $('#eTry').onclick = () => { const o = doSave(); if (o) openLesson(o.id); };
-    if (id) $('#eDel').onclick = () => confirmBox('Smazat píseň „' + l.title + '“?', 'Smazat', () => { S.custom = S.custom.filter(x => x.id !== id); for (const k of ['fav', 'catOf', 'secs', 'lvl', 'pat', 'last']) delete S[k][id]; save(); render(); });
+    if (id) $('#eDel').onclick = () => confirmBox('Smazat píseň „' + l.title + '“?', 'Smazat', () => { dropSongs([id]); render(); });
   }
 
   R.chords = () => `
@@ -834,13 +874,14 @@
     $('#sClick').onchange = () => AU.click(true, S.set.clickVol);
     $('#sNames').onclick = e => { const b = e.target.closest('button'); if (b) { S.set.czech = b.dataset.v === '1'; save(); render(); } };
     $('#sGoal').onclick = e => { const b = e.target.closest('button'); if (b) { S.set.goal = +b.dataset.v; save(); render(); } };
-    $('#sExp').onclick = () => {
-      const json = JSON.stringify(Object.assign({}, S, { set: Object.assign({}, S.set, { apiKey: '' }) }));
+    $('#sExp').onclick = async () => {
+      let seqs = {}; if (S.custom.some(l => l.ext)) try { seqs = await SEQS.all(); } catch (e) { toast('Nahrané skladby se nepodařilo načíst, export by nebyl úplný.'); return; }
+      const json = JSON.stringify(Object.assign({}, S, { set: Object.assign({}, S.set, { apiKey: '' }), seqs })), big = json.length > 3e5;
       openModal(`<div class="head"><h2>Export postupu</h2><button class="ibtn" data-close aria-label="Zavřít">✕</button></div>
-        <p class="hint">Zkopíruj text a vlož ho v druhém zařízení přes Import. Nebo si stáhni soubor.</p>
-        <textarea id="xTxt" readonly>${esc(json)}</textarea>
-        <div class="acts"><button class="btn primary" id="xCopy">Kopírovat</button><button class="btn" id="xDl">Stáhnout soubor</button></div>`);
-      $('#xCopy').onclick = async () => { try { await navigator.clipboard.writeText(json); toast('Zkopírováno'); } catch (e) { $('#xTxt').select(); toast('Označeno – zkopíruj ručně'); } };
+        <p class="hint">${big ? `Stáhni si soubor (${(json.length / 1e6).toFixed(1).replace('.', ',')} MB), přenes ho do druhého zařízení a tam ho vyber přes Import. Jsou v něm i všechny nahrané skladby.` : 'Zkopíruj text a vlož ho v druhém zařízení přes Import. Nebo si stáhni soubor.'}</p>
+        ${big ? '' : `<textarea id="xTxt" readonly>${esc(json)}</textarea>`}
+        <div class="acts">${big ? '' : '<button class="btn primary" id="xCopy">Kopírovat</button>'}<button class="btn${big ? ' primary' : ''}" id="xDl">Stáhnout soubor</button></div>`);
+      if (!big) $('#xCopy').onclick = async () => { try { await navigator.clipboard.writeText(json); toast('Zkopírováno'); } catch (e) { $('#xTxt').select(); toast('Označeno – zkopíruj ručně'); } };
       $('#xDl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' })); a.download = 'stringrr-postup-' + dkey(new Date()) + '.json'; document.body.appendChild(a); a.click(); a.remove(); };
     };
     $('#sImp').onclick = () => {
@@ -848,18 +889,39 @@
         <p class="hint">Vlož exportovaný text nebo vyber soubor. Současný postup se přepíše.</p>
         <textarea id="iTxt" placeholder="{&quot;stars&quot;: …}"></textarea>
         <input type="file" id="iFile" accept=".json,application/json">
-        <div class="acts"><button class="btn primary" id="iGo">Načíst</button></div>`);
-      $('#iFile').onchange = async e => { const f = e.target.files[0]; if (f) $('#iTxt').value = await f.text(); };
-      $('#iGo').onclick = () => {
+        <div class="acts"><button class="btn primary" id="iGo">Načíst</button><button class="btn" id="iAdd">Přidat jen skladby</button></div>
+        <p class="hint">Přidat jen skladby: vlastní písně a jejich kategorie se doplní k těm, které tu máš. Postup zůstane.</p>`);
+      let raw = ''; // velký export se do textového pole nevypisuje
+      $('#iFile').onchange = async e => { const f = e.target.files[0]; raw = ''; if (!f) return; const t = await f.text(); if (t.length > 3e5) { raw = t; $('#iTxt').value = ''; $('#iTxt').placeholder = 'Soubor je připravený, klikni na Načíst.'; } else $('#iTxt').value = t; };
+      const parse = () => { const o = JSON.parse($('#iTxt').value.trim() || raw); if (!o || typeof o !== 'object' || !o.stars) throw new Error(); return o; };
+      $('#iAdd').onclick = async () => {
         try {
-          const o = JSON.parse($('#iTxt').value);
-          if (!o || typeof o !== 'object' || !o.stars) throw new Error();
+          const o = parse(), src = new Set(S.custom.map(l => l.src).filter(Boolean)), seqs = o.seqs || {};
+          const add = (Array.isArray(o.custom) ? o.custom : []).filter(l => l && l.id && l.title && !customOf(l.id) && !(l.src && src.has(l.src)) && (!l.ext || (seqs[l.id] && typeof seqs[l.id].seq === 'string')));
+          if (!add.length) { toast('Žádné nové skladby v souboru nejsou.'); return; }
+          const ext = add.filter(l => l.ext).map(l => [l.id, seqs[l.id]]);
+          if (ext.length) try { await SEQS.put(ext); } catch (e) { toast('Skladby se do tohoto zařízení nevešly. Nic se nezměnilo.'); return; }
+          const cats = S.cats.slice(), map = {};
+          (o.cats || []).forEach(c => { const e = S.cats.find(x => x.id === c.id || norm(x.name) === norm(c.name)); map[c.id] = e ? e.id : c.id; if (!e && add.some(l => ((o.catOf || {})[l.id] || []).includes(c.id))) S.cats.push(c); });
+          add.forEach(l => { S.custom.push(l); if ((o.secs || {})[l.id]) S.secs[l.id] = o.secs[l.id]; const c = ((o.catOf || {})[l.id] || []).map(x => map[x]).filter(Boolean); if (c.length) S.catOf[l.id] = c; });
+          if (!save()) { S.cats = cats; dropSongs(add.map(l => l.id)); toast('Úložiště je plné. Nic se nezměnilo.'); return; }
+          closeModal(); render(); toast(`Přidáno: ${sklad(add.length)}`);
+        } catch (err) { toast('Tohle nevypadá jako export ze STRINGRR.'); }
+      };
+      $('#iGo').onclick = async () => {
+        try {
+          const o = parse();
+          const seqs = Object.entries(o.seqs || {}).filter(([, x]) => x && typeof x.seq === 'string' && Array.isArray(x.bt)); delete o.seqs;
+          if (seqs.length) try { await SEQS.put(seqs); } catch (e) { toast('Skladby se do tohoto zařízení nevešly. Nic se nezměnilo.'); return; }
+          const old = S;
           S = Object.assign(EMPTY(), o); const key = S.set.apiKey; S.set = Object.assign({}, DEF_SET, o.set || {}); S.set.apiKey = key;
-          save(); applyTheme(); navInst(); closeModal(); toast('Postup načten'); render();
+          if (!save()) { S = old; save(); toast('Úložiště je plné. Nic se nezměnilo.'); return; }
+          const keep = new Set(S.custom.map(l => l.id)); SEQS.keys().then(k => SEQS.del(k.filter(x => !keep.has(x)))).catch(() => { /* */ });
+          applyTheme(); navInst(); closeModal(); toast('Postup načten'); render();
         } catch (err) { toast('Tohle nevypadá jako export ze STRINGRR.'); }
       };
     };
-    $('#sReset').onclick = () => confirmBox('Smažou se hvězdy, XP, statistiky, historie i vlastní písně. Nastavení, kategorie a oblíbené zůstanou.', 'Vymazat', () => { S = Object.assign(EMPTY(), { fav: S.fav, set: S.set, cats: S.cats, catOf: S.catOf, lvl: S.lvl, pat: S.pat }); save(); render(); toast('Postup vymazán'); });
+    $('#sReset').onclick = () => confirmBox('Smažou se hvězdy, XP, statistiky, historie i vlastní písně. Nastavení, kategorie a oblíbené zůstanou.', 'Vymazat', () => { S = Object.assign(EMPTY(), { fav: S.fav, set: S.set, cats: S.cats, catOf: S.catOf, lvl: S.lvl, pat: S.pat }); save(); SEQS.keys().then(k => SEQS.del(k)).catch(() => { /* */ }); render(); toast('Postup vymazán'); });
   };
   const lvlPct = r => clamp(((20 * Math.log10(Math.max(r, 1e-5)) + 60) / 60) * 100, 0, 100);
   let calib = null;
@@ -969,26 +1031,65 @@
 
   /* ---------- soubor Guitar Pro (js/gp.js) ---------- */
   const GP = { file: null, pre: null, title: '', artist: '', vars: [] };
-  const gpIn = Object.assign(document.createElement('input'), { type: 'file', hidden: true }); // bez „accept“: iPhone by neznámé přípony nedovolil vybrat
+  const gpIn = Object.assign(document.createElement('input'), { type: 'file', multiple: true, hidden: true }); // bez „accept“: iPhone by neznámé přípony nedovolil vybrat
   gpIn.id = 'gpFile'; gpIn.setAttribute('aria-label', 'Soubor Guitar Pro'); document.body.appendChild(gpIn);
-  gpIn.onchange = () => { const f = gpIn.files[0]; gpIn.value = ''; if (f) gpLoad(f); };
+  gpIn.onchange = () => { const l = [...gpIn.files]; gpIn.value = ''; if (l.length > 1) bulkAsk(l); else if (l[0]) gpLoad(l[0]); };
   const gpHead = '<div class="head"><h2>Nahrát Guitar Pro</h2><button class="ibtn" data-close aria-label="Zavřít">✕</button></div>';
   async function gpLoad(f) {
     stopPreview();
     openModal(gpHead + `<p class="mute" id="gpWait">Čtu soubor ${esc(f.name)}…</p>`);
     const here = () => !!$('#gpWait'); // okno mezitím mohl uživatel zavřít
     try {
-      if (f.size > 25e6) throw Object.assign(new Error('big'), { code: 'big' });
-      const song = await SGP.read(new Uint8Array(await f.arrayBuffer())), vars = SGP.variants(song);
+      const song = await gpRead(f), vars = SGP.variants(song);
       if (!here()) return;
       if (!vars.length) throw Object.assign(new Error('empty'), { code: 'empty' });
-      Object.assign(GP, { title: (GP.pre && GP.pre.title) || song.title || f.name.replace(/\.[^.]+$/, ''), artist: (GP.pre && GP.pre.artist) || song.artist, vars });
+      const nm = gpNames(song, f);
+      Object.assign(GP, { title: (GP.pre && GP.pre.title) || nm.title, artist: (GP.pre && GP.pre.artist) || nm.artist, src: song.src, vars });
       gpModal();
     } catch (e) {
       if (!here()) return;
-      const msg = { midi: 'Tohle je soubor MIDI a ten zatím neumím. Vyber soubor Guitar Pro.', empty: 'V souboru nejsou žádné tóny, které by šly zahrát na kytaru nebo klávesy.', big: 'Soubor je moc velký na to, aby to byla tabulatura.', lib: 'Čtečku souborů se nepodařilo načíst. Napoprvé je potřeba internet.' }[e.code] || 'Tenhle soubor neumím přečíst. Fungují soubory Guitar Pro: .gp, .gpx, .gp5, .gp4 a .gp3.';
-      openModal(gpHead + `<p>${msg}</p><div class="acts"><button class="btn primary" data-gpagain>Vybrat jiný soubor</button></div>`);
+      openModal(gpHead + `<p>${gpMsg(e)}</p><div class="acts"><button class="btn primary" data-gpagain>Vybrat jiný soubor</button></div>`);
     }
+  }
+  const gpMsg = e => ({ midi: 'Tohle je soubor MIDI a ten zatím neumím. Vyber soubor Guitar Pro.', empty: 'V souboru nejsou žádné tóny, které by šly zahrát na kytaru nebo klávesy.', big: 'Soubor je moc velký na to, aby to byla tabulatura.', lib: 'Čtečku souborů se nepodařilo načíst. Napoprvé je potřeba internet.' }[e.code || e.message] || 'Tenhle soubor neumím přečíst. Fungují soubory Guitar Pro: .gp, .gpx, .gp5, .gp4 a .gp3.');
+  async function gpRead(f, known) {
+    if (f.size > 25e6) throw Object.assign(new Error('big'), { code: 'big' });
+    const b = new Uint8Array(await f.arrayBuffer());
+    let h = 0x811c9dc5; for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193);
+    const src = (h >>> 0).toString(36) + '-' + b.length; // otisk obsahu: stejný soubor se podruhé nepřidá
+    if (known && known.has(src)) return { src, dup: 1 };
+    return Object.assign(await SGP.read(b), { src });
+  }
+  // název a interpret: ze souboru, jinak z jeho jména („Interpret - Název“); údaje v souborech bývají zapsané všelijak
+  function gpNames(song, f) {
+    const tidy = x => String(x || '').replace(/\s+/g, ' ').trim(), dash = /\s+[-–—]+\s+|\s*--+\s*/;
+    let title = tidy(song.title), artist = tidy(song.artist).replace(/\s*\(\d{4}\s*[-–]\s*\d{4}\)$/, '').replace(/^(.+?)(?:,\s*the|\s*\(the\))$/i, 'The $1');
+    const base = tidy(f.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ')), cut = base.match(/^(.+?)(?:\s+[-–—]\s+|-)(.+)$/);
+    const cap = x => x.replace(/(^|\s)(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+    const fa = cut ? cap(cut[1].replace(/^(.+) the$/i, 'The $1')) : '', key = x => norm(x).split(' ').filter(w => w !== 'the').sort().join(' ');
+    if (!title) title = cut ? cap(cut[2]) : base;
+    const p = title.split(dash).map(tidy).filter(Boolean);
+    if (p.length === 2) { // „Název -- Interpret“ i „Interpret - Název“
+      const k = artist || fa, i = k ? p.findIndex(x => key(x) === key(k)) : -1;
+      if (i >= 0) { if (!artist) artist = p[i]; title = p[1 - i]; }
+    }
+    if (!artist) artist = fa;
+    if (title.length > 3 && title === title.toUpperCase()) title = cap(title.toLowerCase());
+    return { title: title.slice(0, 120), artist: artist.slice(0, 120) };
+  }
+  // uloží převedené skladby: zápis do IndexedDB, zbytek do S.custom; vrátí id, nebo null, když se nevejdou
+  let gpN = 0;
+  async function gpStore(items) {
+    const ls = items.map(({ v, title, artist, src }) => {
+      const { kind, bpm, sig, off, capo, level, tip } = v;
+      return attach(Object.assign({ id: 'c' + Date.now() + 'x' + (gpN++).toString(36), title, composer: artist, kind, bpm, sig, off, capo, level, tip, src, sec: Math.round(lessonSec(v)), poly: v.seq.includes('+'), ext: 1, song: true, custom: true, gp: 1 }, v.tune ? { tune: v.tune } : null), { seq: v.seq, bt: v.bt });
+    });
+    let own = ls;
+    try { await SEQS.put(ls.map(l => [l.id, { seq: l.seq, bt: l.bt }])); }
+    catch (e) { own = ls.map(l => { const x = Object.assign({}, l, { seq: l.seq, bt: l.bt }); delete x.ext; return x; }); } // bez IndexedDB: všechno k postupu, dokud je místo
+    own.forEach((l, i) => { S.custom.push(l); if (items[i].v.marks.length) S.secs[l.id] = items[i].v.marks; });
+    if (!save()) { dropSongs(own.map(l => l.id)); return null; }
+    return own.map(l => l.id);
   }
   function gpModal() {
     GP.vars.forEach((v, i) => { TEMP['gp-' + i] = Object.assign({ id: 'gp-' + i, song: true, title: GP.title, composer: GP.artist }, v); });
@@ -1000,18 +1101,84 @@
       <p class="hint">Přírazy, bendy a tlumené údery tabulatura neukazuje. Obtížnost (jen melodie, hlavní basy, celá úprava) změníš v přehrávači.</p>`);
     $('#gpT').oninput = e => { GP.title = e.target.value; }; $('#gpA').oninput = e => { GP.artist = e.target.value; };
   }
-  function gpAdd(i) {
-    const v = GP.vars[i], id = 'c' + Date.now(), title = GP.title.trim() || 'Bez názvu', many = S.custom.some(x => x.gp && x.title === title);
-    const { kind, bpm, sig, bt, seq, tune, off, capo, level, tip } = v;
-    S.custom.push(Object.assign({ id, title: many ? `${title} (${v.vname})` : title, composer: GP.artist.trim(), kind, bpm, sig, bt, seq, off, capo, level, tip, song: true, custom: true, gp: 1 }, tune ? { tune } : null));
-    if (v.marks.length) S.secs[id] = v.marks;
-    if (!save()) { S.custom.pop(); delete S.secs[id]; save(); toast('Úložiště v prohlížeči je plné. Smaž nějakou starší vlastní píseň a zkus to znovu.'); return; }
+  async function gpAdd(i) {
+    const v = GP.vars[i]; if (v.busy || v.done) return; v.busy = true;
+    const title = GP.title.trim() || 'Bez názvu', many = S.custom.some(x => x.gp && x.title === title), full = many ? `${title} (${v.vname})` : title;
+    const ids = await gpStore([{ v, title: full, artist: GP.artist.trim(), src: GP.src }]); v.busy = false;
+    if (!ids) { toast('Úložiště v prohlížeči je plné. Smaž nějakou starší vlastní píseň a zkus to znovu.'); return; }
     v.done = true; stopPreview(); DBF.cat = 'mine'; if (view === 'songs') render();
-    addedModal(id, S.custom[S.custom.length - 1].title, GP.vars.length > 1 ? '<button class="btn" data-gpback>Přidat další stopu</button>' : '');
+    addedModal(ids[0], full, GP.vars.length > 1 ? '<button class="btn" data-gpback>Přidat další stopu</button>' : '');
+  }
+
+  /* ---------- hromadně: celá složka nebo víc souborů Guitar Pro ---------- */
+  const DIR_OK = 'webkitdirectory' in document.createElement('input') && !matchMedia('(pointer: coarse)').matches; // telefon složku vybrat neumí, umí víc souborů
+  const dirIn = Object.assign(document.createElement('input'), { type: 'file', hidden: true, id: 'gpDir' });
+  dirIn.webkitdirectory = true; dirIn.setAttribute('aria-label', 'Složka se soubory Guitar Pro'); document.body.appendChild(dirIn);
+  dirIn.onchange = () => { const l = [...dirIn.files]; dirIn.value = ''; bulkAsk(l); };
+  const BULK = { files: [], mode: 'best' };
+  const sklad = n => `${n} ${n === 1 ? 'skladbu' : n > 1 && n < 5 ? 'skladby' : 'skladeb'}`, soubor = n => `${n} ${n === 1 ? 'soubor' : n > 1 && n < 5 ? 'soubory' : 'souborů'}`;
+  const bulkHead = t => `<div class="head"><h2>${t}</h2><button class="ibtn" data-close aria-label="Zavřít">✕</button></div>`;
+  function bulkAsk(all) {
+    stopPreview();
+    const files = all.filter(f => /\.(gp|gpx|gp[3-8])$/i.test(f.name) && !f.name.startsWith('.')).sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, 'cs'));
+    if (!files.length) { openModal(bulkHead('Přidat složku') + `<p>${all.length ? 'Ve výběru není žádný soubor Guitar Pro (.gp, .gpx, .gp5, .gp4, .gp3).' : 'Složka je prázdná.'}</p><div class="acts">${DIR_OK ? '<button class="btn primary" data-gpdir>Vybrat jinou složku</button>' : ''}<button class="btn ghost" data-close>Zavřít</button></div>`); return; }
+    BULK.files = files; const dir = (files[0].webkitRelativePath || '').split('/')[0] || '', rest = all.length - files.length;
+    openModal(bulkHead(`Přidat ${sklad(files.length)}`) + `
+      <p class="mute">${dir ? `Složka „${esc(dir)}“${files.some(f => f.webkitRelativePath.split('/').length > 2) ? ' i s podsložkami' : ''}.` : `Vybráno: ${soubor(files.length)}.`}${rest ? ` Ostatní soubory přeskočím (${rest}).` : ''}</p>
+      <fieldset class="pick"><legend>Co z každého souboru vzít</legend>
+        <label class="check"><input type="radio" name="bmode" value="best" ${BULK.mode === 'best' ? 'checked' : ''}><span>Melodie a basy<small class="mute">Když v souboru nejsou zvlášť, vezmu nejvhodnější stopu.</small></span></label>
+        <label class="check"><input type="radio" name="bmode" value="guitar" ${BULK.mode === 'guitar' ? 'checked' : ''}><span>Hlavní kytara<small class="mute">Struny a pražce přesně podle souboru.</small></span></label></fieldset>
+      <label class="field">Kategorie (nepovinné)<input type="text" id="bCat" maxlength="40" value="${esc(dir)}" placeholder="Jen do Moje písně"></label>
+      <div class="acts"><button class="btn primary" id="bGo">Přidat</button><button class="btn ghost" data-close>Zrušit</button></div>`);
+    sheet.querySelectorAll('[name="bmode"]').forEach(r => { r.onchange = () => { BULK.mode = r.value; }; });
+    $('#bGo').onclick = () => bulkRun(BULK.files, BULK.mode, $('#bCat').value.trim());
+    $('#bGo').focus();
+  }
+  const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); }); // na rozdíl od setTimeout jede i na pozadí
+  async function bulkRun(files, mode, catName) {
+    openModal(bulkHead('Přidávám skladby') + `<p id="bNow" class="ell">Připravuju čtečku…</p><progress id="bBar" max="${files.length}" value="0" aria-label="Průběh"></progress><p class="mute" id="bCnt" aria-live="off">0 z ${files.length}</p><div class="acts"><button class="btn" data-close>Zastavit</button></div>`);
+    const bar = $('#bBar'), here = () => bar.isConnected; // zavřené okno = zastavit; co je přidané, zůstane
+    try { await SGP.lib(); } catch (e) { if (here()) openModal(bulkHead('Přidat složku') + `<p>${gpMsg({ code: 'lib' })}</p><div class="acts"><button class="btn primary" id="bRe">Zkusit znovu</button></div>`), $('#bRe').onclick = () => bulkRun(files, mode, catName); return; }
+    const known = new Set(S.custom.map(l => l.src).filter(Boolean)), names = new Set(S.custom.map(l => norm(l.title + ' ' + l.composer)));
+    const added = [], bad = [], dup = []; let wait = [], full = false, i = 0;
+    let cat = catName && S.cats.find(c => norm(c.name) === norm(catName));
+    const flush = async () => {
+      if (!wait.length) return true;
+      const ids = await gpStore(wait); if (!ids) { full = true; return false; }
+      wait = []; added.push(...ids);
+      if (catName) { if (!cat) cat = newCat(catName); ids.forEach(id => { S.catOf[id] = [cat.id]; }); save(); }
+      return true;
+    };
+    for (; i < files.length && here(); i++) {
+      const f = files[i];
+      $('#bNow').textContent = f.name; bar.value = i; $('#bCnt').textContent = `${i} z ${files.length}`;
+      await breathe();
+      try {
+        const song = await gpRead(f, known); if (song.dup) { dup.push(f.name); continue; }
+        const v = SGP.pick(song, mode); if (!v) throw Object.assign(new Error('empty'), { code: 'empty' });
+        const nm = gpNames(song, f); let title = nm.title, k = 2;
+        while (names.has(norm(title + ' ' + nm.artist))) title = `${nm.title} (${k++})`; // jiná verze stejné písně
+        names.add(norm(title + ' ' + nm.artist)); known.add(song.src);
+        wait.push({ v, title, artist: nm.artist, src: song.src });
+      } catch (e) { bad.push([f.name, { midi: 'je to MIDI', empty: 'žádné tóny pro kytaru ani klávesy', big: 'moc velký' }[e.code] || 'nejde přečíst']); }
+      if (wait.length >= 25 && !(await flush())) break;
+    }
+    if (!full) await flush();
+    const open = here(), stop = i < files.length && !full;
+    if (added.length) { DBF.cat = cat ? 'u:' + cat.id : 'mine'; DBF.q = ''; DBF.n = 40; if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { /* */ }); if (view === 'songs' && !P) render(); }
+    if (!open) { if (added.length || stop) toast(`Zastaveno. Přidáno: ${sklad(added.length)}.`); return; }
+    const list = (t, l) => (l.length ? `<details class="blist"><summary>${t} (${l.length})</summary><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></details>` : '');
+    openModal(bulkHead(added.length ? 'Hotovo' : 'Nic nového') + `
+      <p>${added.length ? `Přidáno <b>${sklad(added.length)}</b>. Najdeš je v ${cat ? `kategorii „${esc(cat.name)}“ i v ` : ''}Moje písně.` : dup.length ? 'Všechny čitelné skladby už v aplikaci máš.' : 'Nepodařilo se přidat žádnou skladbu.'}</p>
+      ${full ? '<p>Úložiště v prohlížeči je plné, zbytek se nevešel. Smaž nějaké starší písně a spusť složku znovu, už přidané skladby se přeskočí.</p>' : ''}
+      ${list('Už v aplikaci jsou', dup.map(esc))}${list('Nepodařilo se přidat', bad.map(([n, w]) => `${esc(n)}: ${w}`))}
+      ${added.length ? '<p class="hint">Do telefonu je dostaneš přes Nastavení → Exportovat a v telefonu Importovat → Přidat jen skladby.</p>' : ''}
+      <div class="acts"><button class="btn primary" data-close>Zavřít</button></div>`);
   }
   document.addEventListener('click', e => {
     const c = s => e.target.closest(s); let b;
     if ((b = c('[data-gp]'))) { const h = b.closest('.vars') && ADD.hits && ADD.hits[ADD.sel]; GP.pre = h ? { title: h.title, artist: h.artist } : null; gpIn.click(); }
+    else if (c('[data-gpdir]')) dirIn.click();
     else if (c('[data-gpagain]')) gpIn.click();
     else if (c('[data-gpback]')) gpModal();
     else if ((b = c('[data-gpadd]'))) gpAdd(+b.dataset.gpadd);

@@ -35,11 +35,14 @@
       t.kind = kindOf(t); tracks.push(t);
     });
     if (!tracks.length) throw fail('empty');
+    // stopa pojmenovaná po zpěvákovi („Roy“ u Roye Orbisona) je zpěv, i když ji v souboru hraje saxofon
+    const who = (score.artist || '').toLowerCase().split(/[^\p{L}]+/u).filter(x => x.length > 2 && x !== 'the');
+    tracks.forEach(t => { if (t.kind === 'other' && t.name.toLowerCase().split(/[^\p{L}]+/u).some(x => who.includes(x))) t.kind = 'voice'; });
     return { title: (score.title || '').trim(), artist: (score.artist || score.words || score.music || '').trim(), tl, tracks };
   }
   function kindOf(t) {
     const nm = t.name.toLowerCase(), p = t.prog;
-    if (/voc|voic|zp[eě]v|sing|vox|lyric|gesang/.test(nm) || (p >= 52 && p <= 54)) return 'voice';
+    if (/voc|voic|zp[eě]v|sing|vox|lyric|gesang|\bchant\b|ch[oœ]e?ur|sbor/.test(nm) || (p >= 52 && p <= 54)) return 'voice';
     if (/bass|basa|baskyt/.test(nm) || (p >= 32 && p <= 39) || (t.low.length && t.low.length <= 6 && t.low[0] <= 28 && t.mid < 50)) return 'bass';
     if (p >= 24 && p <= 31) return 'guitar';
     if (p <= 23) return 'keys';
@@ -247,14 +250,14 @@
 
   const NOTE = ['C', 'Cis', 'D', 'Es', 'E', 'F', 'Fis', 'G', 'As', 'A', 'B', 'H'];
   const KIND = { voice: 'Zpěv', bass: 'Basa', guitar: 'Kytara', keys: 'Klávesy', other: 'Jiný nástroj' };
-  // nabídka toho, co jde ze souboru přidat; nejvhodnější první
-  function variants(song) {
+  // co jde ze souboru přidat, nejvhodnější první; run() teprve udělá zápis
+  function offers(song) {
     const { tl, tracks } = song, out = [], bass = tracks.filter(t => t.kind === 'bass').sort((a, b) => b.n - a.n)[0];
     const vary = tl.vary ? ' Skladba v souboru mění tempo, tady hraje celá v tom hlavním.' : '';
-    const add = (r, t, name, desc, tip, score) => { if (r && r.ev.length > 1) out.push(Object.assign(lesson(r, tl, { vname: name, vdesc: desc, tip: tip + vary, capo: r.cap || 0 }), { score, n: r.ev.length })); };
-    const lead = t => (t.kind === 'voice' ? 3 : /melod|lead|solo|sólo/i.test(t.name) ? 2.5 : 0) + (t.mono ? 1 : 0) + t.cover;
+    const add = (make, t, name, desc, tip, score, mix) => out.push({ score, tk: t.kind, n: t.n, mix: !!mix, run() { const r = make(); return r && r.ev.length > 1 ? lesson(r, tl, { vname: name, vdesc: desc, tip: tip + vary, capo: r.cap || 0 }) : null; } });
+    const lead = t => (t.kind === 'voice' ? 3 : /melod|lead|solo|sólo/i.test(t.name) ? 2.5 : 0) - (/back|\bbk\b|bgv|choir|ch[oœ]e?ur|harmon|sbor/i.test(t.name) ? 2 : 0) + (t.mono ? 1 : 0) + t.cover;
     if (bass) tracks.filter(t => t !== bass && t.kind !== 'bass' && t.cover > 0.35 && (t.mono || t.kind === 'voice')).sort((a, b) => lead(b) - lead(a)).slice(0, 2).forEach((t, i) => {
-      add(withBass(t, bass, tl), t, `Melodie a basy: ${t.name}`, `Melodie ze stopy „${t.name}“, hlavní basy ze stopy „${bass.name}“. Prstoklad navrhla aplikace.`, `Melodie: ${t.name}, basy: ${bass.name}. Prstoklad navrhla aplikace.`, 10 - i);
+      add(() => withBass(t, bass, tl), t, `Melodie a basy: ${t.name}`, `Melodie ze stopy „${t.name}“, hlavní basy ze stopy „${bass.name}“. Prstoklad navrhla aplikace.`, `Melodie: ${t.name}, basy: ${bass.name}. Prstoklad navrhla aplikace.`, 10 - i, true);
     });
     tracks.forEach(t => {
       const x = t.kind === 'guitar' || t.kind === 'bass' ? exact(t) : null; // zpěv a klávesy mají v souborech pražce jen naoko
@@ -263,13 +266,19 @@
         const tun = bs ? ' Basová linka je zapsaná na čtyřech tlustých strunách kytary, o oktávu výš.' : std ? '' : Array.isArray(x.tune) ? ` Nalaď struny od nejtlustší: ${op.map(m => NOTE[((m % 12) + 12) % 12]).join(' ')}.`
           : `${x.tune === 'D' ? ' Pozor: 6. struna se ladí dolů na D (drop D).' : ''}${x.off % 12 ? ` Originál je naladěný o ${Math.abs(x.off)} půltón${Math.abs(x.off) === 1 ? '' : Math.abs(x.off) < 5 ? 'y' : 'ů'} ${x.off < 0 ? 'níž' : 'výš'}, hmaty jsou stejné.` : ''}`;
         x.cap = t.capo; if (Array.isArray(x.tune) && t.kind !== 'bass') { x.tune = op; x.off = 0; }
-        add(x, t, t.name, `${KIND[t.kind]} přesně podle souboru.${tun}`, `Stopa „${t.name}“, pražce podle souboru.${t.capo ? ` Dej kapodastr na ${t.capo}. pražec.` : ''}${tun}${x.lost ? ' Pár tónů, které se na šest strun nevejdou, chybí.' : ''}`, (t.kind === 'guitar' ? 5 : t.kind === 'bass' ? 1 : 3) + lead(t) * 0.5);
+        add(() => x, t, t.name, `${KIND[t.kind]} přesně podle souboru.${tun}`, `Stopa „${t.name}“, pražce podle souboru.${t.capo ? ` Dej kapodastr na ${t.capo}. pražec.` : ''}${tun}${x.lost ? ' Pár tónů, které se na šest strun nevejdou, chybí.' : ''}`, (t.kind === 'guitar' ? 5 : t.kind === 'bass' ? 1 : 3) + lead(t) * 0.5);
       } else {
-        const o = octave(t.ev, 40, 81, t.kind === 'bass' ? 46 : 67);
-        add({ ev: fit(o.ev), off: -o.k, tune: '' }, t, t.name, `${KIND[t.kind]}, prstoklad pro kytaru navrhla aplikace.`, `Stopa „${t.name}“, prstoklad navrhla aplikace.`, 2 + lead(t) * 0.5);
+        add(() => { const o = octave(t.ev, 40, 81, t.kind === 'bass' ? 46 : 67); return { ev: fit(o.ev), off: -o.k, tune: '' }; }, t, t.name, `${KIND[t.kind]}, prstoklad pro kytaru navrhla aplikace.`, `Stopa „${t.name}“, prstoklad navrhla aplikace.`, 2 + lead(t) * 0.5);
       }
     });
     return out.sort((a, b) => b.score - a.score);
   }
-  window.SGP = { read, variants, lib };
+  const variants = song => offers(song).map(o => o.run()).filter(Boolean);
+  // jedna varianta pro hromadné přidání: 'best' = melodie a basy (nebo to nejvhodnější), 'guitar' = hlavní kytara podle souboru
+  function pick(song, mode) {
+    const l = offers(song), g = l.filter(o => o.tk === 'guitar' && !o.mix).sort((a, b) => b.n - a.n);
+    for (const o of mode === 'guitar' ? g.concat(l) : l) { const v = o.run(); if (v) return v; }
+    return null;
+  }
+  window.SGP = { read, variants, pick, lib };
 })();

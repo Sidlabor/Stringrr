@@ -68,10 +68,17 @@ Písně → **Nahrát Guitar Pro** → vyber soubor (.gp, .gpx, .gp5, .gp4, .gp3
 - Soubor se zpracuje v zařízení a nikam se neposílá. Napoprvé je potřeba internet (načte se čtečka), pak to jde i offline.
 - Soubory čte knihovna [alphaTab](https://github.com/CoderLine/alphaTab) 1.10.0 (MPL-2.0, beze změn ve `vendor/alphatab/`). Převod je v `js/gp.js`.
 
+## Přidat celou složku (hromadně)
+Písně → **Přidat celou složku** (na PC) → vyber složku → zvol Melodie a basy nebo Hlavní kytara → Přidat. V telefonu jde místo složky vybrat víc souborů přes Nahrát Guitar Pro.
+- Berou se i podsložky. Stejný soubor se podruhé nepřidá, takže složku můžeš po doplnění spustit znovu.
+- Skladby se zařadí do kategorie podle složky. Kategorii jde smazat i s vlastními skladbami v ní.
+- Do telefonu: Nastavení → Exportovat, v telefonu Importovat → **Přidat jen skladby** (postup v telefonu zůstane).
+- Zápisy skladeb jsou v IndexedDB (`stringrr`/`seq`), v localStorage jen údaje o nich (`ext: 1`).
+
 ## Tipy
 - Hraj v tichu, telefon/notebook dej 30–80 cm od kytary.
 - Když aplikace neslyší tiché tóny nebo naopak reaguje na šum, uprav **Nastavení → Práh hlasitosti** (je tam i měřák).
 - Když hra hlásí pozdní zásahy, i když hraješ přesně, zvyš **Zpoždění mikrofonu** (Bluetooth sluchátka 150–250 ms).
 - Postup se ukládá zvlášť v každém zařízení. Přenos udělej přes **Nastavení → Exportovat / Importovat**.
-- Po úpravě souborů zvyš verzi v `sw.js` (např. `stringrr-v5` → `stringrr-v6`), aby se v telefonu načetla nová verze.
+- Po úpravě souborů zvyš verzi v `sw.js` (např. `stringrr-v6` → `stringrr-v7`), aby se v telefonu načetla nová verze.
 - Postup ze staré verze (Struna) se načte automaticky.
