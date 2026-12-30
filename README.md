@@ -53,16 +53,25 @@ Při prvním spuštění lekce povol mikrofon.
 5. Windows: Nastavení → Ochrana osobních údajů → Mikrofon → povolit přístup aplikacím i prohlížeči. V prohlížeči ikonka zámku vlevo od adresy → Mikrofon → Povolit.
 
 ## Přidat písničku (Písně)
-Napiš název → vyber nahrávku → pusť si ukázku variant → Přidat.
+Napiš název → pusť si ukázky nahrávek (▶) → Vybrat tu správnou → pusť si ukázku variant akordů → Přidat.
 - Názvy a ukázky nahrávek: iTunes Search. Akordy a stavba: komunitní databáze **Chordonomicon** (Hugging Face, licence CC BY-NC 4.0, jen nekomerčně), propojená přes ListenBrainz. Hledaný text se těmto službám posílá.
-- Databáze má zhruba polovinu známých písní. Když přesná nahrávka chybí, nabídnou se stejnojmenné písně od jiných interpretů (nemusí to být tatáž píseň).
+- Databáze má jen část známých písní. Proto aplikace akordy vždy i **odhadne z 30s ukázky** (durové a mollové, počítá se přímo v zařízení). Je to jen úsek písně a občas se splete. Nabídnou se i stejnojmenné písně od jiných interpretů (nemusí to být tatáž píseň).
 - Tempo je **odhad** z 30s ukázky, občas poloviční nebo dvojnásobné (tlačítka ½× a 2×). Délky akordů jsou také přibližné; obojí jde upravit tužkou.
 - S API klíčem Claude (Nastavení → Claude AI) zapíše aplikace i písně mimo databázi; u chráněných písní jen akordy. Platí se podle spotřeby.
+
+## Nahrát Guitar Pro (tabulatura s melodií a basy)
+Písně → **Nahrát Guitar Pro** → vyber soubor (.gp, .gpx, .gp5, .gp4, .gp3) → pusť si ukázku stop → Přidat.
+- **Melodie a basy**: melodie z jedné stopy a hlavní basy z baskytary, prstoklad navrhne aplikace. Nabídne se, když soubor basu a vhodnou melodii má.
+- **Jednotlivé stopy**: kytara a basa mají struny a pražce přesně podle souboru, u zpěvu a kláves je navrhne aplikace. Bicí se vynechávají.
+- Repetice se rozepíšou, části skladby (Intro, Refrén…) se uloží jako úseky, tempo je ze souboru. Když ho skladba mění, hraje celá v tom hlavním.
+- Přírazy, bendy a tlumené údery tabulatura neukazuje. MIDI zatím neumí.
+- Soubor se zpracuje v zařízení a nikam se neposílá. Napoprvé je potřeba internet (načte se čtečka), pak to jde i offline.
+- Soubory čte knihovna [alphaTab](https://github.com/CoderLine/alphaTab) 1.10.0 (MPL-2.0, beze změn ve `vendor/alphatab/`). Převod je v `js/gp.js`.
 
 ## Tipy
 - Hraj v tichu, telefon/notebook dej 30–80 cm od kytary.
 - Když aplikace neslyší tiché tóny nebo naopak reaguje na šum, uprav **Nastavení → Práh hlasitosti** (je tam i měřák).
 - Když hra hlásí pozdní zásahy, i když hraješ přesně, zvyš **Zpoždění mikrofonu** (Bluetooth sluchátka 150–250 ms).
 - Postup se ukládá zvlášť v každém zařízení. Přenos udělej přes **Nastavení → Exportovat / Importovat**.
-- Po úpravě souborů zvyš verzi v `sw.js` (např. `stringrr-v4` → `stringrr-v5`), aby se v telefonu načetla nová verze.
+- Po úpravě souborů zvyš verzi v `sw.js` (např. `stringrr-v5` → `stringrr-v6`), aby se v telefonu načetla nová verze.
 - Postup ze staré verze (Struna) se načte automaticky.

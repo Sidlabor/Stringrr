@@ -281,9 +281,9 @@
   };
   A.chord = function (frets, open, gain = 0.32) { this.strum(frets, open, { gain, acc: 1 }); };
 
-  // odhad tempa z nahrávky (30s ukázka): nástupy → autokorelace
-  A.estimateBpm = async function (url, signal) {
-    const ab = await (await fetch(url, { signal })).arrayBuffer();
+  // rozbor nahrávky (30s ukázka): nástupy → autokorelace → tempo; vrací i zvuk pro odhad akordů
+  A.analyzeClip = async function (url) {
+    const ab = await (await fetch(url)).arrayBuffer();
     const C = window.OfflineAudioContext || window.webkitOfflineAudioContext, au = await new C(1, 44100, 44100).decodeAudioData(ab);
     // nástupy v pěti pásmech (basy až činely), po 10 ms
     const x = au.getChannelData(0), hop = Math.round(au.sampleRate / 100), n = Math.floor(x.length / hop), on = new Float32Array(n);
@@ -309,7 +309,7 @@
       const L = 6000 / bpm, sc = (ac(L) + 0.6 * ac(2 * L) + 0.5 * ac(4 * L) + 0.3 * ac(L / 4) - 0.3 * (ac(L / 3) + ac(2 * L / 3))) * Math.exp(-0.5 * Math.pow(Math.log2(bpm / 100) / 0.75, 2));
       if (sc > bs) { bs = sc; best = bpm; }
     }
-    return Math.round(best);
+    return { bpm: Math.round(best), on, x, sr: au.sampleRate };
   };
 
   A.click = function (accent, vol = 0.6) {

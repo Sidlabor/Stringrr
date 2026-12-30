@@ -294,7 +294,7 @@
   }
 
   /* ================= hlavní vstup =================
-     o: { inst, lvl, pat, sig, barT, rhythmic (píseň = lze měnit rytmus), native, capo } */
+     o: { inst, lvl, pat, sig, barT, rhythmic (píseň = lze měnit rytmus), native, capo, off } */
   function arrange(src, kind, o) {
     let ev = src.map(clone);
     if (kind === 'chords') {
@@ -302,6 +302,9 @@
       else accentAsWritten(ev, o.barT, o.sig);
       if (o.inst === 'piano') { if (o.capo) ev.forEach(e => { e.chord = D.transposeChord(e.chord, o.capo); }); ev = pianoChords(ev, o.rhythmic ? o.lvl : 2); }
     } else {
+      // kapodastr zvedne znějící výšku; na klávesách hraj skutečnou výšku originálu (off = podladěná kytara, basa…)
+      const up = o.native ? 0 : (o.capo || 0) + (o.inst === 'piano' ? o.off || 0 : 0);
+      if (up) ev.forEach(e => { if (e.parts) e.parts.forEach(q => { q.m += up; }); e.m += up; });
       markVoices(ev);
       ev = simplify(ev, o.lvl, o.sig, o.barT);
       if (o.inst === 'piano') { ev = pianoNotes(ev, o.native); fingerPiano(ev); } else fingerGuitar(ev);

@@ -143,8 +143,8 @@
   /* Zápis:
      tóny:   "E4 G4:2 r:1 2/3:0.5"  (2/3 = struna 2 [1 = tenká e … 6 = tlustá E], pražec 3; :2 = délka v dobách)
      akordy: "Am:4 C:4 G*4"          (G*4 = čtyři údery po jedné době) */
-  // ladění: '' = standardní, 'D' = drop D (6. struna D2)
-  const tuning = l => (l && l.tune === 'D' ? [38, 45, 50, 55, 59, 64] : OPEN);
+  // ladění: '' = standardní, 'D' = drop D (6. struna D2), pole = šest prázdných strun od nejtlustší (MIDI)
+  const tuning = l => (l && Array.isArray(l.tune) ? l.tune : l && l.tune === 'D' ? [38, 45, 50, 55, 59, 64] : OPEN);
 
   // dopočítá opakování a doznívání; volá se i po úpravě obtížnosti
   function finalize(ev) {

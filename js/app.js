@@ -1,7 +1,7 @@
 /* STRINGRR – aplikace */
 (() => {
   'use strict';
-  const D = window.STRINGRR, AU = window.SAudio, SArr = window.SArr, SOnline = window.SOnline;
+  const D = window.STRINGRR, AU = window.SAudio, SArr = window.SArr, SOnline = window.SOnline, SGP = window.SGP;
   const $ = (s, r = document) => r.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -17,7 +17,7 @@
   S.set = Object.assign({}, DEF_SET, S.set || {});
   if (!S.set.v2) { S.set.gate = Math.min(S.set.gate, 0.005); S.set.v2 = true; } // starý práh byl na tiché mikrofony moc vysoký
   AU.opts.deviceId = S.set.micId; AU.opts.boost = S.set.boost;
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* plné úložiště */ } };
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch (e) { return false; /* plné úložiště */ } };
   const dkey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const addPractice = sec => { if (sec > 0) { const k = dkey(new Date()); S.days[k] = (S.days[k] || 0) + sec; save(); } };
   function streak() {
@@ -123,10 +123,11 @@
       const seq = await loadSeq(L.pid);
       raw = L.db.full = L.db.full || D.build({ seq, kind: L.db.kind || 'notes', tune: L.tune });
       barT = Array.from({ length: L.db.bars }, (_, i) => barStart(L.db, i + 1));
-    } else { raw = D.build(L); barT = Array.from({ length: Math.ceil(raw.len / sig) + 1 }, (_, i) => i * sig); }
+    } else if (L.bt) { raw = D.build(L); barT = L.bt.slice(0, -1); }
+    else { raw = D.build(L); barT = Array.from({ length: Math.ceil(raw.len / sig) + 1 }, (_, i) => i * sig); }
     const has = SArr.hasLevels(raw, L.kind, rhythmic(L));
     if (!has) { o.lvl = 3; if (L.db && (S.lvl[L.pid] || S.set.lvl) < 3) { S.lvl[L.pid] = 3; save(); } }
-    const make = () => SArr.arrange(raw, L.kind, { inst: o.inst, lvl: o.lvl, pat: o.pat, sig, barT, rhythmic: rhythmic(L), native: L.inst === 'piano', capo: L.capo });
+    const make = () => SArr.arrange(raw, L.kind, { inst: o.inst, lvl: o.lvl, pat: o.pat, sig, barT, rhythmic: rhythmic(L), native: L.inst === 'piano', capo: L.capo, off: L.off });
     let ev;
     if (L.db) {
       const k = o.inst + o.lvl + o.pat; if (!L.db._x || L.db._x.k !== k) L.db._x = { k, ev: make() };
@@ -139,6 +140,7 @@
   function barLines(L, end) {
     const out = [];
     if (L.db) { for (let b = L.a; b <= L.b + 1; b++) out.push({ t: barStart(L.db, b) - barStart(L.db, L.a), n: b <= L.b ? b : 0 }); }
+    else if (L.bt) L.bt.forEach((t, i) => out.push({ t, n: i + 1 })); // takty ze souboru Guitar Pro můžou být různě dlouhé
     else { const sig = L.sig || 4; for (let k = 0; k * sig <= end + sig; k++) out.push({ t: k * sig, n: k + 1 }); }
     return out;
   }
@@ -147,6 +149,7 @@
   const PV = { id: null, bus: null, timer: 0, ev: null, i: 0, t0: 0, spb: 0, end: 0 };
   async function startPreview(id) {
     stopPreview();
+    if (id.startsWith('hit-')) { playClip(id); return; }
     const L = findLesson(id); if (!L) return;
     AU.ensure();
     PV.id = id; markPv();
@@ -156,6 +159,16 @@
     PV.ev = ev; PV.capo = L.capo; PV.i = 0; PV.spb = 60 / L.bpm; PV.bus = AU.bus();
     PV.t0 = AU.ctx.currentTime + 0.12; PV.end = (ev.len || Math.max(...ev.map(e => e.t + e.d))) * PV.spb;
     PV.timer = setInterval(pvTick, 100); pvTick();
+  }
+  // 30s ukázka skutečné nahrávky ve výsledcích hledání
+  function playClip(id) {
+    const h = ADD.hits && ADD.hits[+id.slice(4)]; if (!h || !h.preview) return;
+    const a = PV.clip = new Audio(); a.crossOrigin = 'anonymous'; a.src = h.preview; // crossOrigin: stejnou ukázku pak čte i odhad tempa
+    const fail = e => { if (PV.clip !== a || (e && e.name === 'AbortError')) return; stopPreview(); toast('Ukázku se nepodařilo přehrát' + (navigator.onLine ? '.' : ' – jsi offline.')); };
+    a.ontimeupdate = () => { if (PV.clip === a && a.duration) document.querySelectorAll('[data-pvbar]').forEach(b => { b.style.width = (b.dataset.pvbar === id ? a.currentTime / a.duration * 100 : 0) + '%'; }); };
+    a.onended = () => { if (PV.clip === a) stopPreview(); };
+    PV.id = id; markPv();
+    a.play().catch(fail);
   }
   function pvTick() {
     if (!PV.id || !PV.ev) return;
@@ -170,6 +183,7 @@
   }
   function stopPreview() {
     clearInterval(PV.timer); PV.timer = 0;
+    if (PV.clip) { const a = PV.clip; PV.clip = null; a.pause(); }
     if (PV.bus) { const b = PV.bus; try { b.gain.setTargetAtTime(0, AU.ctx.currentTime, 0.04); } catch (e) { /* */ } setTimeout(() => b.disconnect(), 400); }
     PV.bus = null; PV.ev = null;
     if (PV.id) { PV.id = null; markPv(); }
@@ -454,7 +468,7 @@
   const DBF = { cat: 'klasika', q: '', lv: 0, comp: '', sort: '', n: 40 };
   const idsOf = c => (c === 'fav' ? favList() : c === 'hist' ? (S.hist || []).map(h => h.id).filter(exists) : c === 'mine' ? S.custom.map(l => l.id).reverse()
     : c.startsWith('u:') ? Object.keys(S.catOf).filter(id => S.catOf[id].includes(c.slice(2)) && exists(id)) : DB.filter(p => (p.cat || 'klasika') === c).map(p => p.id));
-  const lessonSec = l => { const m = String(l.seq || '').match(/:[\d.]+/g); return m ? m.reduce((a, x) => a + +x.slice(1), 0) * 60 / l.bpm : 30; };
+  const lessonSec = l => { if (l.bt) return l.bt[l.bt.length - 1] * 60 / l.bpm; const m = String(l.seq || '').match(/:[\d.]+/g); return m ? m.reduce((a, x) => a + +x.slice(1), 0) * 60 / l.bpm : 30; };
   function itemOf(id) {
     const p = DBI.get(id); if (p) return { id, t: p.t, c: p.c, lv: p.lv, d: p.d, sec: p.sec, k: p.k };
     const l = lessonOf(id); return { id, t: l.title, c: l.composer || '', lv: clamp(l.level || 1, 1, 5), d: l.level || 1, sec: lessonSec(l), k: norm(l.title + ' ' + (l.composer || '')) };
@@ -497,6 +511,7 @@
         <h2>Přidat písničku</h2>
         <form id="addForm"><input type="search" id="addIn" value="${esc(ADD.q)}" autocomplete="off" placeholder="Napiš název, klidně i s interpretem…" aria-label="Název písně"><button class="btn primary">Najít</button></form>
         <div id="addRes" class="found" aria-live="polite">${addHTML()}</div>
+        <div class="gpline"><button class="btn" data-gp>Nahrát Guitar Pro</button><small class="mute">Máš soubor .gp, .gpx, .gp5, .gp4 nebo .gp3? Udělám z něj tabulaturu s melodií a basy.</small></div>
       </section>
       <section class="dbsec">
         <div class="seg cats" id="dbCat" role="tablist" aria-label="Kategorie">${catsHTML()}</div>
@@ -506,7 +521,7 @@
       </section>`;
   };
   M.songs = () => {
-    $('#addForm').onsubmit = e => { e.preventDefault(); addSearch($('#addIn').value); };
+    $('#addForm').onsubmit = e => { e.preventDefault(); $('#addIn').blur(); addSearch($('#addIn').value); };
     const bindFilters = () => {
       let qt = 0;
       $('#dbQ').oninput = e => { clearTimeout(qt); qt = setTimeout(() => { DBF.q = e.target.value; DBF.n = 40; updList(); }, 150); };
@@ -601,7 +616,7 @@
       <div class="inline"><span class="seg" id="eKind"><button data-k="chords">Akordy</button><button data-k="notes">Tóny</button></span>
         <label class="sel">Tempo <input type="number" id="eBpm" min="30" max="220" value="${esc(l.bpm)}" style="width:84px"></label><button type="button" class="btn ghost" id="eTap">Vyťukat tempo</button>
         <label class="sel">Kapodastr <input type="number" id="eCapo" min="0" max="9" value="${esc(l.capo || 0)}" style="width:64px"></label>
-        <label class="sel">Takt <select id="eSig"><option value="4">4/4</option><option value="3">3/4</option><option value="2">2/4</option></select></label></div>
+        <label class="sel">Takt <select id="eSig"><option value="4">4/4</option><option value="3">3/4</option><option value="2">2/4</option>${[2, 3, 4].includes(l.sig || 4) ? '' : `<option value="${esc(l.sig)}">${esc(l.sig)} dob</option>`}</select></label></div>
       <label class="field">Zápis<textarea id="eSeq" spellcheck="false" placeholder="G:4 C:4 D:4 G:4">${esc(l.seq)}</textarea></label>
       <p class="hint" id="eHelp"></p>
       <p class="hint" id="eErr" style="color:var(--bad)"></p>
@@ -877,6 +892,7 @@
     return DB.map(p => p.id).concat(ALL.filter(l => l.song).map(l => l.id), S.custom.map(l => l.id)).map(itemOf).filter(x => toks.every(t => x.k.includes(stem(t)) || norm(x.t + ' ' + x.c).includes(stem(t)))).sort((a, b) => a.d - b.d).slice(0, 5);
   }
   async function addSearch(q) {
+    if (/^(hit|add)-/.test(PV.id || '')) stopPreview();
     q = q.trim(); const tok = ++addTok;
     Object.assign(ADD, { q, local: localSearch(q), hits: null, err: '', busy: !!q, sel: -1, vars: null, vbusy: '', verr: '' });
     addRender(); if (!q) return;
@@ -885,55 +901,121 @@
     ADD.busy = false; addRender();
   }
   async function addPick(i) {
-    if (ADD.sel === i) { ADD.sel = -1; addRender(); return; }
+    if (ADD.sel === i) { if (/^add-/.test(PV.id || '')) stopPreview(); addTok++; ADD.sel = -1; addRender(); return; }
     stopPreview();
     const tok = ++addTok, h = ADD.hits[i];
-    Object.assign(ADD, { sel: i, vars: null, vbusy: 'Hledám akordy a odhaduji tempo…', verr: '', busy: false }); addRender();
+    Object.assign(ADD, { sel: i, vars: [], bpm: 0, vbusy: 'Poslouchám ukázku a hledám akordy…', verr: '', busy: false }); addRender();
     const slow = setTimeout(() => { if (tok === addTok) { ADD.vbusy = 'Databáze akordů se probouzí, může to trvat až minutu…'; addRender(); } }, 8000);
-    const bpmP = h.preview ? AU.estimateBpm(h.preview).catch(() => 0) : Promise.resolve(0);
+    // 1. odhad z ukázky je hotový hned, 2. databáze akordů se mezitím dohledává
+    let heard = [];
+    const clip = (async () => {
+      if (!h.preview) return;
+      const c = await AU.analyzeClip(h.preview); h.bpm = c.bpm;
+      const r = await SListen.chords(c); if (!r || !r.bars.length) return;
+      h.bpm = r.bpm; heard = SOnline.fromClip(r.bars, h, ADD.bpm || clamp(r.bpm, 30, 220));
+      if (tok !== addTok) return;
+      setVars(heard); if (ADD.vbusy.startsWith('Poslouchám')) ADD.vbusy = 'Hledám ještě celou píseň v databázi akordů…'; addRender();
+    })().catch(() => { /* bez ukázky zbývá databáze */ });
     let rows = [], err = '';
-    try { rows = await SOnline.chordsFor(h, ADD.hits); } catch (e) { err = 'Databáze akordů teď neodpovídá. Zkus to za chvíli.'; }
-    clearTimeout(slow);
-    const bpm = await bpmP; if (tok !== addTok) return;
-    h.bpm = bpm;
-    const v = SOnline.variants(rows, h, bpm || 100);
-    Object.assign(ADD, { vars: v, vbusy: '', verr: err || (v.length ? (rows[0] && rows[0].cover ? `Přesně tuhle nahrávku databáze nemá. Našel jsem jen stejnojmenné písně (${[...new Set(rows.map(r => r.cover))].join(', ')}). Pusť si ukázku a ověř, že je to ta tvoje.` : '') : 'K téhle nahrávce v databázi akordy nejsou. Zkus jinou verzi v seznamu, nebo:') });
-    regVars(); addRender();
+    try { rows = await SOnline.chordsFor(h, ADD.hits); } catch (e) { err = 'Databáze akordů teď neodpovídá.'; }
+    await clip; clearTimeout(slow); if (tok !== addTok) return;
+    const v = SOnline.variants(rows, h, ADD.bpm || h.bpm || 100), cover = v.length && rows[0].cover;
+    heard = ADD.vars; // tempo mezitím mohl uživatel změnit
+    setVars(cover ? heard.concat(v) : v.concat(heard));
+    const est = heard.length ? ' Akordy jsem proto odhadl z ukázky: porovnej je s nahrávkou, občas se můžu splést.' : '';
+    Object.assign(ADD, { vbusy: '', verr: err ? err + (est || ' Zkus to za chvíli.') : cover ? `Přesně tuhle nahrávku databáze nemá.${est} Našel jsem i stejnojmenné písně (${[...new Set(rows.map(r => r.cover))].join(', ')}), může ale jít o úplně jinou píseň.`
+      : v.length ? '' : 'Tuhle nahrávku databáze akordů nemá.' + (est || ' Zkus jinou verzi v seznamu, nebo:') });
+    addRender();
   }
-  // varianty musí jít přehrát ještě před přidáním
-  function regVars() { ADD.vars.forEach((v, i) => { TEMP['add-' + i] = Object.assign({ id: 'add-' + i, song: true }, v); }); }
+  // varianty musí jít přehrát ještě před přidáním; každá má stálé číslo, aby ukázka hrála dál, i když přibudou další
+  let varN = 0;
+  function setVars(l) { ADD.vars = l; l.forEach(v => { if (v.vid == null) v.vid = varN++; }); regVars(); }
+  function regVars() { ADD.vars.forEach(v => { TEMP['add-' + v.vid] = Object.assign({ id: 'add-' + v.vid, song: true }, v); }); }
   function addHTML() {
-    if (!ADD.q) return '<p class="hint">Najdu píseň v knihovně i na internetu a nabídnu několik variant akordů, od nejjednodušší po původní. Funguje i pro moderní písně.</p>';
+    if (!ADD.q) return '<p class="hint">Najdu píseň v knihovně i na internetu a pustím ti ukázky nahrávek. Vybereš tu svoji a já k ní nabídnu akordy, od nejjednodušších po původní. Funguje i pro moderní písně.</p>';
     let o = '';
     if (ADD.local.length) o += `<h3>Už máš v knihovně</h3>${ADD.local.map(x => anyRow(x.id)).join('')}`;
     if (ADD.busy) return o + '<p class="mute">Hledám na internetu…</p>';
     if (ADD.err) o += `<p class="hint">${esc(ADD.err)}</p>`;
     if (ADD.hits && ADD.hits.length) {
-      o += `<h3>Vyber píseň</h3>` + ADD.hits.map((h, i) => `<button class="hit${ADD.sel === i ? ' on' : ''}" data-hit="${i}" aria-expanded="${ADD.sel === i}">${h.art ? `<img src="${esc(h.art)}" alt="" loading="lazy">` : '<span class="noart"></span>'}<span><b>${esc(h.title)}</b><small>${esc(h.artist)}${h.year ? ' · ' + esc(h.year) : ''}${h.dur ? ' · ' + fmtTime(h.dur) : ''}</small></span><span class="go acc">${ADD.sel === i ? 'Zavřít' : 'Vybrat'}</span></button>${ADD.sel === i ? varsHTML(h) : ''}`).join('');
+      o += `<h3>Pusť si ukázku a vyber píseň</h3>` + ADD.hits.map((h, i) => `<div class="hitrow${ADD.sel === i ? ' on' : ''}">${h.preview ? pvBtn('hit-' + i, h.title + ' – ' + h.artist, 'sm') : '<span class="nopv"></span>'}<button class="hit" data-hit="${i}" aria-expanded="${ADD.sel === i}">${h.art ? `<img src="${esc(h.art)}" alt="" loading="lazy">` : '<span class="noart"></span>'}<span><b>${esc(h.title)}</b><small>${esc(h.artist)}${h.year ? ' · ' + esc(h.year) : ''}${h.dur ? ' · ' + fmtTime(h.dur) : ''}</small></span><span class="go acc">${ADD.sel === i ? 'Zavřít' : 'Vybrat'}</span></button><i class="pvbar" data-pvbar="hit-${i}"></i></div>${ADD.sel === i ? varsHTML(h) : ''}`).join('');
     } else if (ADD.hits) o += `<p class="hint">Na internetu jsem „${esc(ADD.q)}“ nenašel. Zkus přidat interpreta, nebo si píseň <button class="chip" data-manual>zapiš ručně</button></p>`;
     return o;
   }
   function varsHTML(h) {
-    if (ADD.vbusy) return `<div class="vars"><p class="mute">${esc(ADD.vbusy)}</p></div>`;
-    const v = ADD.vars || [];
-    return `<div class="vars">${v.map((x, i) => `<div class="var">${pvBtn('add-' + i, x.vname, 'sm')}<div><b>${esc(x.vname)}</b><span class="cs">${x.chs.slice(0, 9).map(c => esc(chordName(c))).join(' ')}${x.chs.length > 9 ? ' …' : ''}</span><small>${esc(x.vdesc)} · ≈ ${x.bpm} BPM</small></div><button class="btn primary" data-addvar="${i}">+ Přidat</button></div>`).join('')}
+    const v = ADD.vars || [], db = v.some(x => x.online === 'chordonomicon');
+    if (ADD.vbusy && !v.length) return `<div class="vars"><p class="mute">${esc(ADD.vbusy)}</p></div>`;
+    return `<div class="vars">${v.map(x => `<div class="var">${pvBtn('add-' + x.vid, x.vname, 'sm')}<div><b>${esc(x.vname)}</b><span class="cs">${x.chs.slice(0, 9).map(c => esc(chordName(c))).join(' ')}${x.chs.length > 9 ? ' …' : ''}</span><small>${esc(x.vdesc)} · ≈ ${x.bpm} BPM</small></div><button class="btn primary" data-addvar="${x.vid}">+ Přidat</button><i class="pvbar" data-pvbar="add-${x.vid}"></i></div>`).join('')}
+      ${ADD.vbusy ? `<p class="mute">${esc(ADD.vbusy)}</p>` : ''}
       ${v.length ? `<div class="inline"><label class="sel">Tempo <input type="number" id="addBpm" min="30" max="220" value="${v[0].bpm}" style="width:84px"> BPM</label><button class="btn ghost" data-tmul="0.5">½×</button><button class="btn ghost" data-tmul="2">2×</button><small class="mute">Pusť si ukázku. Když je proti nahrávce poloviční nebo dvojnásobná, oprav ji tady.</small></div>` : ''}
       ${ADD.verr ? `<p class="hint">${esc(ADD.verr)}</p>` : ''}
-      <div class="inline">${S.set.apiKey ? `<button class="btn" data-ai>${v.length ? 'Další varianty od Claude AI' : 'Zapsat pomocí Claude AI'}</button>` : ''}<button class="btn ghost" data-manual>Zapsat ručně</button></div>
-      <p class="hint">${v.length ? `Akordy a stavba písně jsou z komunitní databáze Chordonomicon, tempo${h.bpm ? ' je odhad z nahrávky' : ' se nepodařilo odhadnout'}. Obojí pak můžeš upravit tužkou.` : ''}${S.set.apiKey ? '' : ' S klíčem Claude AI (Nastavení) umí aplikace zapsat i písně, které v databázi nejsou.'}</p></div>`;
+      <div class="inline">${S.set.apiKey && !ADD.vbusy ? `<button class="btn" data-ai>${v.length ? 'Další varianty od Claude AI' : 'Zapsat pomocí Claude AI'}</button>` : ''}<button class="btn ghost" data-gp>Nahrát Guitar Pro</button><button class="btn ghost" data-manual>Zapsat ručně</button></div>
+      <p class="hint">${db ? `Akordy a stavba písně jsou z komunitní databáze Chordonomicon, tempo${h.bpm ? ' je odhad z nahrávky' : ' se nepodařilo odhadnout'}. ` : ''}${v.length ? 'Akordy i tempo pak můžeš upravit tužkou.' : ''}${S.set.apiKey ? '' : ' S klíčem Claude AI (Nastavení) umí aplikace zapsat i písně, které v databázi nejsou.'}</p></div>`;
   }
-  function setAddBpm(b) { if (!(b >= 30 && b <= 220)) { toast('Tempo musí být mezi 30 a 220 BPM.'); return; } stopPreview(); ADD.vars.forEach(v => { v.bpm = Math.round(b); }); regVars(); addRender(); }
+  function setAddBpm(b) { if (!(b >= 30 && b <= 220)) { toast('Tempo musí být mezi 30 a 220 BPM.'); return; } stopPreview(); ADD.bpm = Math.round(b); ADD.vars.forEach(v => { v.bpm = ADD.bpm; }); regVars(); addRender(); }
   document.addEventListener('change', e => { if (e.target.id === 'addBpm') setAddBpm(+e.target.value); });
   function addVariant(i) {
-    const v = ADD.vars[i], h = ADD.hits[ADD.sel], id = 'c' + Date.now();
+    const v = ADD.vars.find(x => x.vid === i), h = ADD.hits[ADD.sel], id = 'c' + Date.now();
     const obj = { id, title: v.title, composer: v.composer, kind: v.kind, bpm: clamp(v.bpm, 30, 220), sig: v.sig || 4, seq: v.seq, capo: v.capo || 0, level: v.level || 2, song: true, custom: true, ta: 1,
       tip: v.tip || `${v.vname}.${v.capo ? ` Dej kapodastr na ${v.capo}. pražec.` : ''} Akordy: ${v.chs.map(chordName).join(', ')}.` };
     if (v.marks && v.marks.length) S.secs[id] = v.marks.slice(0, 10);
     S.custom.push(obj); save(); stopPreview(); DBF.cat = 'mine';
-    render();
-    openModal(`<div class="head"><h2>Přidáno</h2><button class="ibtn" data-close aria-label="Zavřít">✕</button></div><p><b>${esc(h.title)}</b> najdeš v záložce Moje písně.</p>
-      <div class="acts"><button class="btn primary" data-play="${id}">${PLAY_I}Hrát</button><button class="btn" data-tag="${id}">Zařadit do kategorie</button><button class="btn ghost" data-close>Zavřít</button></div>`);
+    render(); addedModal(id, h.title);
   }
+  function addedModal(id, title, extra = '') {
+    openModal(`<div class="head"><h2>Přidáno</h2><button class="ibtn" data-close aria-label="Zavřít">✕</button></div><p><b>${esc(title)}</b> najdeš v záložce Moje písně.</p>
+      <div class="acts"><button class="btn primary" data-play="${id}">${PLAY_I}Hrát</button>${extra}<button class="btn" data-tag="${id}">Zařadit do kategorie</button><button class="btn ghost" data-close>Zavřít</button></div>`);
+  }
+
+  /* ---------- soubor Guitar Pro (js/gp.js) ---------- */
+  const GP = { file: null, pre: null, title: '', artist: '', vars: [] };
+  const gpIn = Object.assign(document.createElement('input'), { type: 'file', hidden: true }); // bez „accept“: iPhone by neznámé přípony nedovolil vybrat
+  gpIn.id = 'gpFile'; gpIn.setAttribute('aria-label', 'Soubor Guitar Pro'); document.body.appendChild(gpIn);
+  gpIn.onchange = () => { const f = gpIn.files[0]; gpIn.value = ''; if (f) gpLoad(f); };
+  const gpHead = '<div class="head"><h2>Nahrát Guitar Pro</h2><button class="ibtn" data-close aria-label="Zavřít">✕</button></div>';
+  async function gpLoad(f) {
+    stopPreview();
+    openModal(gpHead + `<p class="mute" id="gpWait">Čtu soubor ${esc(f.name)}…</p>`);
+    const here = () => !!$('#gpWait'); // okno mezitím mohl uživatel zavřít
+    try {
+      if (f.size > 25e6) throw Object.assign(new Error('big'), { code: 'big' });
+      const song = await SGP.read(new Uint8Array(await f.arrayBuffer())), vars = SGP.variants(song);
+      if (!here()) return;
+      if (!vars.length) throw Object.assign(new Error('empty'), { code: 'empty' });
+      Object.assign(GP, { title: (GP.pre && GP.pre.title) || song.title || f.name.replace(/\.[^.]+$/, ''), artist: (GP.pre && GP.pre.artist) || song.artist, vars });
+      gpModal();
+    } catch (e) {
+      if (!here()) return;
+      const msg = { midi: 'Tohle je soubor MIDI a ten zatím neumím. Vyber soubor Guitar Pro.', empty: 'V souboru nejsou žádné tóny, které by šly zahrát na kytaru nebo klávesy.', big: 'Soubor je moc velký na to, aby to byla tabulatura.', lib: 'Čtečku souborů se nepodařilo načíst. Napoprvé je potřeba internet.' }[e.code] || 'Tenhle soubor neumím přečíst. Fungují soubory Guitar Pro: .gp, .gpx, .gp5, .gp4 a .gp3.';
+      openModal(gpHead + `<p>${msg}</p><div class="acts"><button class="btn primary" data-gpagain>Vybrat jiný soubor</button></div>`);
+    }
+  }
+  function gpModal() {
+    GP.vars.forEach((v, i) => { TEMP['gp-' + i] = Object.assign({ id: 'gp-' + i, song: true, title: GP.title, composer: GP.artist }, v); });
+    openModal(gpHead + `
+      <label class="field">Název<input type="text" id="gpT" maxlength="120" value="${esc(GP.title)}"></label>
+      <label class="field">Interpret nebo autor<input type="text" id="gpA" maxlength="120" value="${esc(GP.artist)}"></label>
+      <h3>Co chceš hrát?</h3>
+      <div class="found">${GP.vars.map((v, i) => `<div class="var">${pvBtn('gp-' + i, v.vname, 'sm')}<div><b>${esc(v.vname)}</b><small>${esc(v.vdesc)}</small><span class="meta">${lvDots(v.level)} · ${v.bpm} BPM · ${v.bt.length - 1} taktů · ${fmtTime(lessonSec(v))}</span></div>${v.done ? '<span class="acc">Přidáno</span>' : `<button class="btn primary" data-gpadd="${i}">+ Přidat</button>`}<i class="pvbar" data-pvbar="gp-${i}"></i></div>`).join('')}</div>
+      <p class="hint">Přírazy, bendy a tlumené údery tabulatura neukazuje. Obtížnost (jen melodie, hlavní basy, celá úprava) změníš v přehrávači.</p>`);
+    $('#gpT').oninput = e => { GP.title = e.target.value; }; $('#gpA').oninput = e => { GP.artist = e.target.value; };
+  }
+  function gpAdd(i) {
+    const v = GP.vars[i], id = 'c' + Date.now(), title = GP.title.trim() || 'Bez názvu', many = S.custom.some(x => x.gp && x.title === title);
+    const { kind, bpm, sig, bt, seq, tune, off, capo, level, tip } = v;
+    S.custom.push(Object.assign({ id, title: many ? `${title} (${v.vname})` : title, composer: GP.artist.trim(), kind, bpm, sig, bt, seq, off, capo, level, tip, song: true, custom: true, gp: 1 }, tune ? { tune } : null));
+    if (v.marks.length) S.secs[id] = v.marks;
+    if (!save()) { S.custom.pop(); delete S.secs[id]; save(); toast('Úložiště v prohlížeči je plné. Smaž nějakou starší vlastní píseň a zkus to znovu.'); return; }
+    v.done = true; stopPreview(); DBF.cat = 'mine'; if (view === 'songs') render();
+    addedModal(id, S.custom[S.custom.length - 1].title, GP.vars.length > 1 ? '<button class="btn" data-gpback>Přidat další stopu</button>' : '');
+  }
+  document.addEventListener('click', e => {
+    const c = s => e.target.closest(s); let b;
+    if ((b = c('[data-gp]'))) { const h = b.closest('.vars') && ADD.hits && ADD.hits[ADD.sel]; GP.pre = h ? { title: h.title, artist: h.artist } : null; gpIn.click(); }
+    else if (c('[data-gpagain]')) gpIn.click();
+    else if (c('[data-gpback]')) gpModal();
+    else if ((b = c('[data-gpadd]'))) gpAdd(+b.dataset.gpadd);
+  });
   document.addEventListener('click', e => {
     const c = s => e.target.closest(s); let b;
     if ((b = c('[data-hit]'))) addPick(+b.dataset.hit);
@@ -1001,7 +1083,7 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
       if (tok !== addTok) return; const st = e && e.status; ADD.vars = prev;
       verr = st === 401 ? 'Klíč Claude AI nefunguje, zkontroluj ho v Nastavení.' : st === 429 ? 'Moc požadavků najednou, zkus to za chvíli.' : 'Nepovedlo se spojit s Claude AI (' + ((e && e.message) || 'chyba') + ').';
     }
-    ADD.vbusy = ''; ADD.verr = verr; regVars(); addRender();
+    ADD.vbusy = ''; ADD.verr = verr; setVars(ADD.vars); addRender();
   }
 
   /* ================= motiv a plátno ================= */
@@ -1319,7 +1401,7 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
     const dur = d => Math.max(0.12, d * spb);
     if (inst === 'piano') { const k = e.acc == null ? 1 : [0.7, 0.9, 1.15][e.acc]; (e.parts || [e]).forEach(q => AU.tone(q.m, { inst, delay, gain: (q.h === 'L' ? 0.3 : e.parts && e.parts.length > 2 ? 0.27 : 0.42) * k, dur: dur(q.d || e.d) + 0.04, dest: bus })); return; }
     if (e.kind === 'c') { AU.strum(D.CHORDS[e.chord].frets, D.OPEN, { delay, dir: e.dir, acc: e.acc, capo, dur: dur(e.d) + 0.03, dest: bus }); return; }
-    (e.parts || [e]).forEach((q, i) => AU.tone(q.m + (capo || 0), { delay: delay + i * 0.006, gain: i ? 0.36 : 0.5, dur: dur(q.d || e.d) + 0.05, dest: bus }));
+    (e.parts || [e]).forEach((q, i) => AU.tone(q.m, { delay: delay + i * 0.006, gain: i ? 0.36 : 0.5, dur: dur(q.d || e.d) + 0.05, dest: bus }));
   }
 
   // Souzvuk: musí přijít nový úder a ve spektru musí znít všechny tóny (melodie i bas).

@@ -2,6 +2,7 @@
    1. iTunes Search (Apple): najde nahrávky podle názvu, délku a 30s ukázku
    2. ListenBrainz: k nahrávce najde její Spotify ID
    3. Chordonomicon (Hugging Face, CC BY-NC 4.0): akordy a stavba písně podle toho ID
+   Když tam píseň není, akordy se odhadnou z ukázky (js/listen.js).
    Vše běží z prohlížeče bez klíče. Posílá se jen hledaný název a interpret. */
 (() => {
   'use strict';
@@ -15,9 +16,14 @@
   }
 
   async function search(q) {
-    const j = await getJson('https://itunes.apple.com/search?media=music&entity=song&limit=40&country=cz&term=' + encodeURIComponent(q), 12000);
+    // bez media=music: s ním Apple na iPhonu a iPadu přesměruje do aplikace Hudba (musics://) a hledání selže
+    const j = await getJson('https://itunes.apple.com/search?entity=song&limit=40&country=cz&term=' + encodeURIComponent(q), 12000);
     const seen = new Set(), out = [];
-    for (const r of j.results || []) {
+    // napřed výsledky, které obsahují všechna hledaná slova; akustické, živé a remixy až za studiovou verzí (pokud je uživatel sám nehledá)
+    const ALT = /acoustic|akustick|\blive\b|živě|remix|\brmx\b|instrumental|\bdemo\b|\bcover\b/i, toks = norm(q).split(/[^a-z0-9]+/).filter(t => t.length > 1);
+    const rank = r => { const k = norm(r.trackName + ' ' + r.artistName); return (toks.every(t => k.includes(t)) ? 0 : 2) + (!ALT.test(q) && ALT.test(r.trackName) ? 1 : 0); };
+    const res = (j.results || []).filter(r => r.trackName && r.artistName && !/sped up|slowed|nightcore/i.test(r.trackName)).sort((a, b) => rank(a) - rank(b));
+    for (const r of res) {
       const title = clean(r.trackName), k = norm(title) + '|' + norm(r.artistName);
       if (/karaoke|tribute|originally performed|made famous/i.test(r.artistName + r.trackName + (r.collectionName || '')) || seen.has(k)) continue;
       seen.add(k);
@@ -110,5 +116,15 @@
     });
     return out;
   }
-  window.SOnline = { search, chordsFor, variants, norm, parseRow };
+  // akordy odhadnuté z ukázky: bars = [[akord] nebo [půl taktu, půl taktu], …]
+  function fromClip(bars, song, bpm) {
+    const all = bars.flat(), cp = bestCapo(all), make = (capo, name, desc) => {
+      const b = bars.map(x => x.map(c => D.transposeChord(c, -capo))), chs = [...new Set(b.flat())], h = chs.reduce((a, c) => a + hard(c), 0);
+      return { title: song.title, composer: song.artist, kind: 'chords', bpm, sig: 4, seq: b.map(x => x.map(c => c + ':' + 4 / x.length).join(' ')).join(' '), capo, chs, marks: [], vname: name, vdesc: desc, level: Math.min(5, 1 + Math.round(h * 0.9 + Math.max(0, chs.length - 4) * 0.25)), online: 'clip', tip: `Akordy jsou odhad z 30s ukázky nahrávky, hraj je dokola.${capo ? ` Dej kapodastr na ${capo}. pražec.` : ''}` };
+    };
+    const out = [make(0, 'Odhad z nahrávky', 'Akordy, které slyším ve 30s ukázce. Jen úsek písně, hraj ho dokola.')];
+    if (cp.n) out.push(make(cp.n, `Odhad z nahrávky, kapodastr na ${cp.n}. pražci`, 'Totéž s jednoduššími hmaty.'));
+    return out;
+  }
+  window.SOnline = { search, chordsFor, variants, fromClip, norm, parseRow };
 })();
