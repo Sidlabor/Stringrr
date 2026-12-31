@@ -80,5 +80,5 @@ Písně → **Přidat celou složku** (na PC) → vyber složku → zvol Melodie
 - Když aplikace neslyší tiché tóny nebo naopak reaguje na šum, uprav **Nastavení → Práh hlasitosti** (je tam i měřák).
 - Když hra hlásí pozdní zásahy, i když hraješ přesně, zvyš **Zpoždění mikrofonu** (Bluetooth sluchátka 150–250 ms).
 - Postup se ukládá zvlášť v každém zařízení. Přenos udělej přes **Nastavení → Exportovat / Importovat**.
-- Po úpravě souborů zvyš verzi v `sw.js` (např. `stringrr-v6` → `stringrr-v7`), aby se v telefonu načetla nová verze.
+- Po úpravě souborů zvyš verzi v `sw.js` (např. `stringrr-v7` → `stringrr-v8`), aby se v telefonu načetla nová verze.
 - Postup ze staré verze (Struna) se načte automaticky.

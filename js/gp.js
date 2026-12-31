@@ -11,7 +11,7 @@
     if (window.alphaTab) return Promise.resolve(window.alphaTab);
     return (libP = libP || new Promise((ok, no) => {
       const s = document.createElement('script'); s.src = 'vendor/alphatab/alphaTab.min.js';
-      s.onload = () => (window.alphaTab ? ok(window.alphaTab) : no(new Error('lib'))); s.onerror = () => { libP = null; s.remove(); no(new Error('lib')); };
+      s.onload = () => { if (window.alphaTab) ok(window.alphaTab); else { libP = null; no(new Error('lib')); } }; s.onerror = () => { libP = null; s.remove(); no(new Error('lib')); };
       document.head.appendChild(s);
     }));
   }

@@ -49,11 +49,13 @@
   const SEQS = (() => {
     let dbp = null;
     const open = () => (dbp = dbp || new Promise((ok, no) => {
-      const r = indexedDB.open('stringrr', 1);
+      const r = indexedDB.open('stringrr', 1), no2 = e => { dbp = null; no(e || new Error('idb')); }; setTimeout(no2, 5000); // Safari občas neodpoví vůbec
       r.onupgradeneeded = () => r.result.createObjectStore('seq');
-      r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); dbp = null; }; ok(r.result); }; r.onerror = () => { dbp = null; no(r.error); };
+      r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); dbp = null; }; r.result.onclose = () => { dbp = null; }; ok(r.result); }; r.onerror = () => no2(r.error);
     }));
-    const run = async (mode, f) => { const db = await open(); return new Promise((ok, no) => { const t = db.transaction('seq', mode), q = f(t.objectStore('seq')); t.oncomplete = () => ok(q && q.result); t.onerror = t.onabort = () => no(t.error || new Error('idb')); }); };
+    // iPhone spojení s úložištěm po návratu z pozadí někdy zahodí: zkus to ještě jednou s novým
+    const run = (mode, f) => once(mode, f).catch(() => { dbp = null; return once(mode, f); });
+    const once = async (mode, f) => { const db = await open(); return new Promise((ok, no) => { const t = db.transaction('seq', mode), q = f(t.objectStore('seq')); t.oncomplete = () => ok(q && q.result); t.onerror = t.onabort = () => no(t.error || new Error('idb')); }); };
     return {
       get: id => run('readonly', s => s.get(id)),
       put: list => run('readwrite', s => { list.forEach(([id, x]) => s.put(x, id)); }),
@@ -63,7 +65,16 @@
     };
   })();
   const attach = (L, x) => { for (const k of ['seq', 'bt']) Object.defineProperty(L, k, { value: x[k], enumerable: false, writable: true, configurable: true }); return L; };
-  async function hydrate(L) { if (!L.ext || L.seq) return L; const x = await SEQS.get(L.id); if (!x) throw new Error('chybí zápis'); return attach(L, x); }
+  async function hydrate(L) { if (!L.ext || L.seq) return L; const x = await SEQS.get(L.id); if (!x) throw Object.assign(new Error('chybí zápis'), { code: 'noseq' }); return attach(L, x); }
+  const okSeq = x => !!x && typeof x.seq === 'string' && Array.isArray(x.bt);
+  // když IndexedDB nefunguje, zápis zůstane u písně v localStorage
+  const inline = (l, x) => { const y = Object.assign({}, l, { seq: x.seq, bt: x.bt }); delete y.ext; return y; };
+  // starší verze aplikace načetla nový export tak, že zápisy nechala v postupu: přesuň je, kam patří
+  if (S.seqs) {
+    const q = Object.entries(S.seqs).filter(([, x]) => okSeq(x));
+    S.custom.forEach(l => { if (l.ext && okSeq(S.seqs[l.id])) attach(l, S.seqs[l.id]); });
+    SEQS.put(q).then(() => { delete S.seqs; save(); }, () => { S.custom = S.custom.map(l => (l.ext && l.seq ? inline(l, l) : l)); delete S.seqs; save(); });
+  }
   // smaže vlastní písně i všechno, co k nim patří
   function dropSongs(ids) {
     const s = new Set(ids), ext = S.custom.filter(l => s.has(l.id) && l.ext).map(l => l.id);
@@ -894,25 +905,13 @@
       let raw = ''; // velký export se do textového pole nevypisuje
       $('#iFile').onchange = async e => { const f = e.target.files[0]; raw = ''; if (!f) return; const t = await f.text(); if (t.length > 3e5) { raw = t; $('#iTxt').value = ''; $('#iTxt').placeholder = 'Soubor je připravený, klikni na Načíst.'; } else $('#iTxt').value = t; };
       const parse = () => { const o = JSON.parse($('#iTxt').value.trim() || raw); if (!o || typeof o !== 'object' || !o.stars) throw new Error(); return o; };
-      $('#iAdd').onclick = async () => {
-        try {
-          const o = parse(), src = new Set(S.custom.map(l => l.src).filter(Boolean)), seqs = o.seqs || {};
-          const add = (Array.isArray(o.custom) ? o.custom : []).filter(l => l && l.id && l.title && !customOf(l.id) && !(l.src && src.has(l.src)) && (!l.ext || (seqs[l.id] && typeof seqs[l.id].seq === 'string')));
-          if (!add.length) { toast('Žádné nové skladby v souboru nejsou.'); return; }
-          const ext = add.filter(l => l.ext).map(l => [l.id, seqs[l.id]]);
-          if (ext.length) try { await SEQS.put(ext); } catch (e) { toast('Skladby se do tohoto zařízení nevešly. Nic se nezměnilo.'); return; }
-          const cats = S.cats.slice(), map = {};
-          (o.cats || []).forEach(c => { const e = S.cats.find(x => x.id === c.id || norm(x.name) === norm(c.name)); map[c.id] = e ? e.id : c.id; if (!e && add.some(l => ((o.catOf || {})[l.id] || []).includes(c.id))) S.cats.push(c); });
-          add.forEach(l => { S.custom.push(l); if ((o.secs || {})[l.id]) S.secs[l.id] = o.secs[l.id]; const c = ((o.catOf || {})[l.id] || []).map(x => map[x]).filter(Boolean); if (c.length) S.catOf[l.id] = c; });
-          if (!save()) { S.cats = cats; dropSongs(add.map(l => l.id)); toast('Úložiště je plné. Nic se nezměnilo.'); return; }
-          closeModal(); render(); toast(`Přidáno: ${sklad(add.length)}`);
-        } catch (err) { toast('Tohle nevypadá jako export ze STRINGRR.'); }
-      };
+      $('#iAdd').onclick = async () => { try { await addSongs(parse()); } catch (err) { toast('Tohle nevypadá jako export ze STRINGRR.'); } };
       $('#iGo').onclick = async () => {
         try {
           const o = parse();
-          const seqs = Object.entries(o.seqs || {}).filter(([, x]) => x && typeof x.seq === 'string' && Array.isArray(x.bt)); delete o.seqs;
-          if (seqs.length) try { await SEQS.put(seqs); } catch (e) { toast('Skladby se do tohoto zařízení nevešly. Nic se nezměnilo.'); return; }
+          if (!o.xp && !Object.keys(o.stars).length && (o.custom || []).length) { await addSongs(o); return; } // soubor jen se skladbami nesmí smazat postup
+          const seqs = Object.entries(o.seqs || {}).filter(([, x]) => okSeq(x)); delete o.seqs;
+          if (seqs.length) try { await SEQS.put(seqs); } catch (e) { const m = new Map(seqs); o.custom = (o.custom || []).map(l => (l.ext && m.has(l.id) ? inline(l, m.get(l.id)) : l)); }
           const old = S;
           S = Object.assign(EMPTY(), o); const key = S.set.apiKey; S.set = Object.assign({}, DEF_SET, o.set || {}); S.set.apiKey = key;
           if (!save()) { S = old; save(); toast('Úložiště je plné. Nic se nezměnilo.'); return; }
@@ -1029,6 +1028,27 @@
       <div class="acts"><button class="btn primary" data-play="${id}">${PLAY_I}Hrát</button>${extra}<button class="btn" data-tag="${id}">Zařadit do kategorie</button><button class="btn ghost" data-close>Zavřít</button></div>`);
   }
 
+  // z exportu ze STRINGRR doplní jen vlastní skladby a jejich kategorie, postup nechá být
+  async function addSongs(o) {
+    const miss = [], src = new Set(S.custom.map(l => l.src).filter(Boolean)), seqs = o.seqs || {};
+    const add = (Array.isArray(o.custom) ? o.custom : []).filter(l => l && l.id && l.title && !customOf(l.id) && !(l.src && src.has(l.src)) && (!l.ext || okSeq(seqs[l.id])));
+    // skladby, které tu jsou, ale chybí jim noty, oprav
+    const have = new Set(await SEQS.keys().catch(() => []));
+    S.custom.forEach(l => { if (!l.ext || l.seq || have.has(l.id)) return; const s = (o.custom || []).find(x => x && okSeq(seqs[x.id]) && (x.id === l.id || (x.src && x.src === l.src))); if (s) miss.push([l.id, seqs[s.id]]); });
+    if (miss.length) {
+      try { await SEQS.put(miss); miss.forEach(([id, x]) => attach(customOf(id), x)); } catch (e) { const m = new Map(miss); S.custom = S.custom.map(l => (m.has(l.id) ? inline(l, m.get(l.id)) : l)); save(); }
+      if (!add.length) { closeModal(); render(); toast(`Opraveno: ${sklad(miss.length)}`); return; }
+    }
+    if (!add.length) { toast('Žádné nové skladby v souboru nejsou.'); return; }
+    const ext = add.filter(l => l.ext).map(l => [l.id, seqs[l.id]]);
+    if (ext.length) try { await SEQS.put(ext); } catch (e) { add.forEach((l, i) => { if (l.ext) add[i] = inline(l, seqs[l.id]); }); }
+    const cats = S.cats.slice(), map = {};
+    (o.cats || []).forEach(c => { const e = S.cats.find(x => x.id === c.id || norm(x.name) === norm(c.name)); map[c.id] = e ? e.id : c.id; if (!e && add.some(l => ((o.catOf || {})[l.id] || []).includes(c.id))) S.cats.push(c); });
+    add.forEach(l => { S.custom.push(l); if ((o.secs || {})[l.id]) S.secs[l.id] = o.secs[l.id]; const c = ((o.catOf || {})[l.id] || []).map(x => map[x]).filter(Boolean); if (c.length) S.catOf[l.id] = c; });
+    if (!save()) { S.cats = cats; dropSongs(add.map(l => l.id)); toast('Úložiště je plné. Nic se nezměnilo.'); return; }
+    closeModal(); render(); toast(`Přidáno: ${sklad(add.length)}`);
+  }
+
   /* ---------- soubor Guitar Pro (js/gp.js) ---------- */
   const GP = { file: null, pre: null, title: '', artist: '', vars: [] };
   const gpIn = Object.assign(document.createElement('input'), { type: 'file', multiple: true, hidden: true }); // bez „accept“: iPhone by neznámé přípony nedovolil vybrat
@@ -1039,6 +1059,11 @@
     stopPreview();
     openModal(gpHead + `<p class="mute" id="gpWait">Čtu soubor ${esc(f.name)}…</p>`);
     const here = () => !!$('#gpWait'); // okno mezitím mohl uživatel zavřít
+    if (/\.(json|txt)$/i.test(f.name) || (await f.slice(0, 1).text().catch(() => '')) === '{') { // export ze STRINGRR vybraný tady místo v Nastavení
+      try { const o = JSON.parse(await f.text()); if (!o || !o.stars) throw new Error(); await addSongs(o); if (here()) closeModal(); }
+      catch (e) { if (here()) openModal(gpHead + '<p>Tenhle soubor není export ze STRINGRR ani Guitar Pro, nebo se nepřenesl celý. Zkus ho do telefonu poslat znovu.</p><div class="acts"><button class="btn primary" data-gpagain>Vybrat jiný soubor</button></div>'); }
+      return;
+    }
     try {
       const song = await gpRead(f), vars = SGP.variants(song);
       if (!here()) return;
@@ -1086,7 +1111,7 @@
     });
     let own = ls;
     try { await SEQS.put(ls.map(l => [l.id, { seq: l.seq, bt: l.bt }])); }
-    catch (e) { own = ls.map(l => { const x = Object.assign({}, l, { seq: l.seq, bt: l.bt }); delete x.ext; return x; }); } // bez IndexedDB: všechno k postupu, dokud je místo
+    catch (e) { own = ls.map(l => inline(l, l)); } // bez IndexedDB: všechno k postupu, dokud je místo
     own.forEach((l, i) => { S.custom.push(l); if (items[i].v.marks.length) S.secs[l.id] = items[i].v.marks; });
     if (!save()) { dropSongs(own.map(l => l.id)); return null; }
     return own.map(l => l.id);
@@ -1341,7 +1366,7 @@ Když si akordy písně nevybavuješ spolehlivě, vrať prázdné "variants" a v
     const L = findLesson(id); if (!L) return;
     const tok = ++opening;
     let ev;
-    try { ev = await lessonEvents(L); } catch (e) { toast('Skladbu se nepodařilo načíst' + (navigator.onLine ? '.' : ' – jsi offline a tahle skladba ještě není uložená.')); return; }
+    try { ev = await lessonEvents(L); } catch (e) { toast(e.code === 'noseq' ? 'Téhle skladbě chybí noty. V Nastavení → Importovat vyber soubor znovu a dej Přidat jen skladby.' : 'Skladbu se nepodařilo načíst' + (navigator.onLine ? '.' : ' – jsi offline a tahle skladba ještě není uložená.')); return; }
     if (tok !== opening) return;
     if (!ev.length) { toast('Lekce je prázdná.'); return; }
     closeModal(); pushHist(L); if (P) flushPractice();
